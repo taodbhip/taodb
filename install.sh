@@ -5,7 +5,7 @@ set -eu
 # curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash
 #
 # 可选参数:
-#   --version v1.0.0   安装指定版本（默认最新）
+#   --version v1.1.0   安装指定版本（默认最新）
 #   --prefix /usr/local 安装到指定前缀（默认 /usr/local/bin 或 ~/.local/bin）
 #   --help              显示帮助
 
@@ -35,10 +35,10 @@ TaoDB 一键安装脚本
 
 用法:
   curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash
-  bash install.sh [--version v1.0.0] [--prefix /usr/local]
+  bash install.sh [--version v1.1.0] [--prefix /usr/local]
 
 可选参数:
-  --version v1.0.0   安装指定版本（默认最新）
+  --version v1.1.0   安装指定版本（默认最新）
   --prefix /usr/local 安装到指定前缀（默认 /usr/local/bin 或 ~/.local/bin）
   --help              显示帮助
 HELP

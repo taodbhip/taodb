@@ -2,6 +2,18 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.1.0] - 2026-07-28
+
+### Added
+- `taodb_supersede` MCP tool — explicit invalidation via permanent supersession event (ADD-only, original memory preserved as history)
+- HTTP `POST /v1/memories/:memory_id/supersede` endpoint for parity
+- README repositioned as **"sidecar memory backend for LLM agents"** with K8s sidecar analogy (Istio-for-memory framing)
+- 4 new unit tests in `tests/supersede.rs` covering: original preservation, permanence under decay, container sharing for recall, and not-found handling
+
+### Changed
+- README: added `taodb_supersede` row to MCP tools table, with semantic distinction from `taodb_forget` (forget = hard delete, supersede = mark invalidated)
+- README: 顶部和中文摘要都加了 sidecar 定位（一句话 Istio 类比）
+
 ## [1.0.0] - 2026-07-03
 
 ### Added

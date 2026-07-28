@@ -5,6 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 
+**A sidecar memory backend for your LLM agent.** Like Istio's sidecar handles networking for every pod, taodb handles memory for every agent — running alongside the main process, language-agnostic, and decoupled from your LLM calls. Your agent stays stateless; taodb holds the long-term story.
+
 **Your agent forgets everything between sessions.**
 
 You finish Friday's coding session — auth flow finally works. Monday morning you say "continue the auth work." Your agent re-reads the codebase from scratch... and suggests the mutex. The one you already tried. The one that deadlocked. The one you fixed with atomic swap.
@@ -152,7 +154,8 @@ Video:     project:campaign-q3, platform:tiktok, revision:final-cut
 | `taodb_memorize` | Store memory with containers, energy floor, sensory anchors |
 | `taodb_recall_constraints` | Recall permanent rules/decisions — always available |
 | `taodb_recall_sensory` | Cross-domain recall by sensory impression (texture, mood, pattern) |
-| `taodb_forget` | Remove incorrect or duplicate memories |
+| `taodb_forget` | Hard-delete a memory by ULID — use for duplicates, never for invalidation |
+| `taodb_supersede` | Invalidate a memory WITHOUT deleting it — writes a permanent supersession event preserving history |
 | `taodb_decay` | Trigger energy decay — permanent memories protected |
 
 ---
@@ -202,6 +205,8 @@ See [USAGE.md](USAGE.md) for detailed workflow templates and `.taodb/instruction
 ---
 
 ## 中文摘要
+
+taodb 是 LLM agent 的 **sidecar 记忆后端** —— 跟 Istio 边车帮每个 pod 处理网络一样，taodb 帮每个 agent 处理记忆。跟主进程并行运行、语言无关、与 LLM 调用解耦。Agent 保持无状态；长期故事交给 taodb。
 
 taodb 是一个 Rust 编写的 LLM agent 记忆引擎。一个二进制文件，零配置。适用于 coding、写作、设计、视频广告等任何需要 agent 跨会话记忆的场景。
 

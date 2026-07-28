@@ -129,6 +129,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/health", get(handle_health))
         .route("/v1/memories", post(handle_ingest))
         .route("/v1/memories/:memory_id", delete(handle_forget))
+        .route("/v1/memories/:memory_id/supersede", post(handle_supersede))
         .route("/v1/recall", post(handle_recall))
         .route("/v1/recent", get(handle_recent))
         .route("/v1/decay", post(handle_decay))
@@ -448,6 +449,89 @@ async fn handle_forget(
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"ok":false,"error":"memory not found"})),
         ),
+        Err(e) => (
+            StatusCode::OK,
+            Json(serde_json::json!({"ok":false,"error":e.to_string()})),
+        ),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SupersedeRequest {
+    reason: String,
+}
+
+async fn handle_supersede(
+    State(state): State<ApiState>,
+    headers: HeaderMap,
+    Path(memory_id): Path<String>,
+    Json(body): Json<SupersedeRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    use crate::model::{Event, Memory, MemoryType, SpatialCoord, TimeStamp};
+    let result = (|| -> anyhow::Result<serde_json::Value> {
+        let (_, uid, pid) = require_user_project(&headers, &state)?;
+        let store = state.get_or_open_store(&uid, &pid)?;
+        let original = store
+            .get_by_id(&memory_id)
+            .ok_or_else(|| anyhow::anyhow!("memory not found: {memory_id}"))?;
+        let original_text: String = original
+            .events
+            .iter()
+            .map(|e| e.what.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let mut containers: Vec<String> = vec!["__supersession__".to_string()];
+        containers.extend(original.space.containers.iter().cloned());
+        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let supersession = Memory {
+            id: ulid::Ulid::new(),
+            time: TimeStamp {
+                absolute_ns: now_ns,
+                era: "现代".into(),
+                relative: vec![],
+                cycle: None,
+                subjective: None,
+                precision: "秒".into(),
+            },
+            space: SpatialCoord {
+                containers,
+                topology: original.space.topology.clone(),
+                shape: None,
+                orientation: None,
+                geo: None,
+            },
+            events: vec![Event {
+                time_offset_ns: 0,
+                what: format!(
+                    "[SUPERSEDED {}] {} | REASON: {}",
+                    memory_id, original_text, body.reason
+                ),
+                who: None,
+                to: None,
+                with: None,
+                senses: vec![],
+            }],
+            bodies: vec![],
+            emotion: vec![],
+            potential: vec![],
+            potential_energy: 0.7,
+            energy_floor: 0.7,
+            memory_type: MemoryType::Constraint,
+            chapter_index: String::new(),
+            senses: vec![],
+        };
+        store.put(&supersession)?;
+        Ok(serde_json::json!({
+            "ok": true,
+            "supersession_id": supersession.id.to_string(),
+            "supersedes": memory_id,
+            "reason": body.reason,
+            "original_preserved": true,
+            "energy_floor": 0.7
+        }))
+    })();
+    match result {
+        Ok(v) => (StatusCode::OK, Json(v)),
         Err(e) => (
             StatusCode::OK,
             Json(serde_json::json!({"ok":false,"error":e.to_string()})),

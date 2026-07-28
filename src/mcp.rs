@@ -124,6 +124,14 @@ impl TaodbMcp {
                 schema(json!({"type":"object","properties":{"memory_id":{"type":"string"}},"required":["memory_id"]})),
             ),
             Tool::new(
+                "taodb_supersede",
+                "Invalidate a memory WITHOUT deleting it. Writes a new permanent supersession event referencing the original memory_id + reason. The original memory is preserved as historical record; the supersession event is what tells future recalls 'this was invalidated.' Use when a decision/rule changed but you want the history kept. ADD-only by default — call this explicitly when you want explicit invalidation.",
+                schema(json!({"type":"object","properties":{
+                    "memory_id":{"type":"string"},
+                    "reason":{"type":"string"}
+                },"required":["memory_id","reason"]})),
+            ),
+            Tool::new(
                 "taodb_decay",
                 "Trigger potential energy decay across all memories using narrative time anchor. Memories below their energy_floor are protected. Run periodically.",
                 schema(json!({"type":"object","properties":{}})),
@@ -423,6 +431,80 @@ impl TaodbMcp {
                     ok(json!({"ok":true,"deleted":id}))
                 } else {
                     err(&format!("memory not found: {id}"))
+                }
+            }
+            "taodb_supersede" => {
+                let target_id = Self::s(&args, "memory_id");
+                let reason = Self::s(&args, "reason");
+                if target_id.is_empty() {
+                    return err("memory_id is required");
+                }
+                if reason.is_empty() {
+                    return err("reason is required");
+                }
+                // ── 1. 取出原记忆 (必须存在) ──
+                let original = match self.store.get_by_id(target_id) {
+                    Some(m) => m,
+                    None => return err(&format!("memory not found: {target_id}")),
+                };
+                // ── 2. 构造 supersession 事件 (不修改原记忆) ──
+                let original_text: String = original
+                    .events
+                    .iter()
+                    .map(|e| e.what.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let mut supersession_containers: Vec<String> = vec!["__supersession__".to_string()];
+                supersession_containers.extend(original.space.containers.iter().cloned());
+                let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                let supersession = Memory {
+                    id: ulid::Ulid::new(),
+                    time: TimeStamp {
+                        absolute_ns: now_ns,
+                        era: "现代".into(),
+                        relative: vec![],
+                        cycle: None,
+                        subjective: None,
+                        precision: "秒".into(),
+                    },
+                    space: SpatialCoord {
+                        containers: supersession_containers,
+                        topology: original.space.topology.clone(),
+                        shape: None,
+                        orientation: None,
+                        geo: None,
+                    },
+                    events: vec![crate::model::Event {
+                        time_offset_ns: 0,
+                        what: format!(
+                            "[SUPERSEDED {}] {} | REASON: {}",
+                            target_id, original_text, reason
+                        ),
+                        who: None,
+                        to: None,
+                        with: None,
+                        senses: vec![],
+                    }],
+                    bodies: vec![],
+                    emotion: vec![],
+                    potential: vec![],
+                    potential_energy: 0.7,
+                    energy_floor: 0.7, // 永久：supersession 是结构事实
+                    memory_type: crate::model::MemoryType::Constraint,
+                    chapter_index: String::new(),
+                    senses: vec![],
+                };
+                match self.store.put(&supersession) {
+                    Ok(()) => ok(json!({
+                        "ok": true,
+                        "supersession_id": supersession.id.to_string(),
+                        "supersedes": target_id,
+                        "reason": reason,
+                        "original_preserved": true,
+                        "energy_floor": 0.7,
+                        "note": "Original memory kept as history. Supersession event is permanent (energy_floor=0.7). Future recalls will surface both — let the LLM judge."
+                    })),
+                    Err(e) => err(&e.to_string()),
                 }
             }
             "taodb_stats" => {
