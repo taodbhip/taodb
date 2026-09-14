@@ -423,7 +423,9 @@ pub fn recall_multidimensional_ordered(
             score += space_score;
 
             // 道: 能量
-            let energy_score = m.potential_energy * w_energy;
+            // v1.4: 用会话内有效能量（含尚未持久化的召回加成）
+            let eff_energy = store.effective_energy(&m.id.to_string(), m.potential_energy);
+            let energy_score = eff_energy * w_energy;
             score += energy_score;
 
             // 人: 身体/情感丰富度
@@ -469,7 +471,7 @@ pub fn recall_multidimensional_ordered(
                 reasons.push(format!("空间重合{}个容器", overlap));
             }
             if energy_score > 0.1 {
-                reasons.push(format!("能量较高({:.2})", m.potential_energy));
+                reasons.push(format!("能量较高({:.2})", eff_energy));
             }
             if body_emotion_score > 0.0 {
                 reasons.push("含身体/情感标记".into());
@@ -532,7 +534,7 @@ pub fn recall_multidimensional_ordered(
                             .first()
                             .map(|e| e.what.chars().take(40).collect::<String>())
                             .unwrap_or_default(),
-                        m.potential_energy,
+                        store.effective_energy(&m.id.to_string(), m.potential_energy),
                         m.space.containers
                     ));
                 }
@@ -550,7 +552,7 @@ pub fn recall_multidimensional_ordered(
 
     // 能量过滤
     if dim("道") && min_energy > 0.0 {
-        window.retain(|m| m.potential_energy > min_energy);
+        window.retain(|m| store.effective_energy(&m.id.to_string(), m.potential_energy) > min_energy);
     }
 
     // top_k 硬限制
@@ -590,13 +592,16 @@ pub fn recall_multidimensional_ordered(
         if !scoring_breakdown.iter().any(|s| s.memory_id == m.id.to_string()) {
             scoring_breakdown.push(MemoryScore {
                 memory_id: m.id.to_string(),
-                total_score: m.potential_energy,
+                total_score: store.effective_energy(&m.id.to_string(), m.potential_energy),
                 narrative_proximity: 0.0,
                 container_overlap: 0.0,
-                energy_score: m.potential_energy,
+                energy_score: store.effective_energy(&m.id.to_string(), m.potential_energy),
                 body_emotion_bonus: 0.0,
                 text_match_score: 0.0,
-                why: format!("高能记忆补充(energy={:.2})", m.potential_energy),
+                why: format!(
+                    "高能记忆补充(energy={:.2})",
+                    store.effective_energy(&m.id.to_string(), m.potential_energy)
+                ),
             });
         }
     }

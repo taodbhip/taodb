@@ -25,6 +25,14 @@ const TABLE_SUPERSESSION: TableDefinition<&[u8], &[u8]> = TableDefinition::new("
 pub struct Store {
     db: Database,
     cache: RwLock<Vec<Memory>>,
+    /// 会话内的召回增强（v1.4）—— **不写入 `potential_energy`**。
+    ///
+    /// v1.3 及更早把 boost 直接加到 `Memory::potential_energy` 上，导致两个问题：
+    ///   1. 内存里的 pe 与磁盘长期不等（boost 从未持久化）
+    ///   2. decay 的 `max(raw, max(ef, current))` 把 boost 钉住 → **能量只涨不跌**
+    ///
+    /// 现在 boost 是独立会话态，`pe` 永远是公式值（disk == cache）。
+    recall_boost: RwLock<std::collections::HashMap<String, f32>>,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -70,6 +78,7 @@ impl Store {
         let store = Self {
             db,
             cache: RwLock::new(Vec::new()),
+            recall_boost: RwLock::new(std::collections::HashMap::new()),
         };
         store.load_all()?;
         Ok(store)
@@ -166,40 +175,46 @@ impl Store {
         ids
     }
 
-    /// 回忆增强：被 recall 触发后 energy +delta，仅更新缓存（性能优先）
-    /// 调用 decay_all() 时统一写回磁盘
+    /// 回忆增强（重巩固）：被 recall 触发的记忆在本**会话内**获得能量加成。
+    ///
+    /// v1.4 起不再改写 `Memory::potential_energy` —— 加成存在独立会话态里，
+    /// 由 [`Store::effective_energy`] 在打分时叠加。这样：
+    ///   - 持久化的 `pe` 永远是公式值，`disk == cache`
+    ///   - `decay` 只按公式重算，**不再被历史加成钉住**
+    ///   - 加成不跨会话（v1.3 的 `flush_energy` 从未被调用过，本就等价于此）
     pub fn boost_energy(&self, ids: &[String], delta: f32) {
-        let mut cache = self.cache.write();
-        for mem in cache.iter_mut() {
-            if ids.contains(&mem.id.to_string()) {
-                mem.potential_energy = f32::min(mem.potential_energy + delta, 1.0);
-            }
+        let mut boost = self.recall_boost.write();
+        for id in ids {
+            let e = boost.entry(id.clone()).or_insert(0.0);
+            *e = f32::min(*e + delta, 1.0);
         }
     }
 
-    /// 将 cache 中所有 energy 变更写回磁盘
-    pub fn flush_energy(&self) -> Result<()> {
-        let txn = self.db.begin_write()?;
-        let mut table = txn.open_table(TABLE_MEMORIES)?;
-        let cache = self.cache.read();
-        for mem in cache.iter() {
-            if let Ok(raw) = bincode::serialize(mem) {
-                let with_crc = crate::crc::encode_with_crc(&raw);
-                table.insert(mem.id.to_string().as_bytes(), with_crc.as_slice())?;
-            }
-        }
-        drop(cache);
-        drop(table);
-        txn.commit()?;
-        Ok(())
+    /// 会话内有效能量 = 持久化的 `potential_energy` + 本次会话的召回加成（上限 1.0）。
+    ///
+    /// 召回打分、`min_energy` 过滤、`why` 展示都应使用本方法；直接读
+    /// `Memory::potential_energy` 会漏掉未持久化的会话加成。
+    pub fn effective_energy(&self, id: &str, potential_energy: f32) -> f32 {
+        let delta = self.recall_boost.read().get(id).copied().unwrap_or(0.0);
+        f32::min(potential_energy + delta, 1.0)
+    }
+
+    /// 清空会话内的召回加成（测试与长会话重置用）。
+    pub fn clear_recall_boost(&self) {
+        self.recall_boost.write().clear();
     }
 
     /// 返回高能记忆（不限时间，potential_energy > min_energy）
     pub fn energy_range(&self, min_energy: f32, limit: usize) -> Vec<Memory> {
-        self.cache
-            .read()
+        // v1.4: 过滤按"会话内有效能量"，与 recall 打分口径一致
+        let boost = self.recall_boost.read();
+        let cache = self.cache.read();
+        cache
             .iter()
-            .filter(|m| m.potential_energy > min_energy)
+            .filter(|m| {
+                let delta = boost.get(&m.id.to_string()).copied().unwrap_or(0.0);
+                f32::min(m.potential_energy + delta, 1.0) > min_energy
+            })
             .take(limit)
             .cloned()
             .collect()
@@ -482,33 +497,35 @@ impl Store {
     /// 本方法先清空 sense_index，再按当前 `senses` 字段全量重建。
     /// 返回重建后索引到的记忆条数。
     pub fn rebuild_sense_index(&self) -> Result<usize> {
+        // v1.4：先在锁内收集映射，再开写事务 —— 不在持有 DB 写事务时等 cache 锁
+        let (n, map): (usize, std::collections::HashMap<String, Vec<String>>) = {
+            let cache = self.cache.read();
+            let mut n = 0usize;
+            let mut map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+            for mem in cache.iter() {
+                if mem.senses.is_empty() {
+                    continue;
+                }
+                n += 1;
+                let mem_id = mem.id.to_string();
+                for sense in &mem.senses {
+                    let ids = map.entry(sense.impression.clone()).or_default();
+                    if !ids.contains(&mem_id) {
+                        ids.push(mem_id.clone());
+                    }
+                }
+            }
+            (n, map)
+        };
         let txn = self.db.begin_write()?;
-        let mut n = 0usize;
         {
             let mut si = txn.open_table(TABLE_SENSE_INDEX)?;
             let keys: Vec<Vec<u8>> = si.iter()?.flatten().map(|(k, _)| k.value().to_vec()).collect();
             for k in keys {
                 si.remove(k.as_slice())?;
             }
-            let cache = self.cache.read();
-            for mem in cache.iter() {
-                if mem.senses.is_empty() {
-                    continue;
-                }
-                n += 1;
-                for sense in &mem.senses {
-                    let key = sense.impression.as_bytes();
-                    let mut existing: Vec<String> = if let Ok(Some(val)) = si.get(key) {
-                        bincode::deserialize(val.value()).unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    let mem_id = mem.id.to_string();
-                    if !existing.contains(&mem_id) {
-                        existing.push(mem_id);
-                        si.insert(key, bincode::serialize(&existing)?.as_slice())?;
-                    }
-                }
+            for (impression, ids) in &map {
+                si.insert(impression.as_bytes(), bincode::serialize(ids)?.as_slice())?;
             }
         }
         txn.commit()?;
@@ -770,30 +787,40 @@ impl Store {
         found
     }
 
+    /// 按墙上时钟重算全部能量。
+    ///
+    /// v1.4 两处修正：
+    ///   - `pe = max(公式值, floor)` —— 不再保留"当前值"。v1.3 的
+    ///     `max(raw, max(ef, current))` 会把历史召回加成钉死，使能量只涨不跌。
+    ///   - 序列化在锁内、redb 写入在**锁外** —— 不再"持有 cache 写锁跨 IO"。
     pub fn decay_all(&self) -> Result<()> {
-        let mut cache = self.cache.write();
+        let payload: Vec<(String, Vec<u8>)> = {
+            let mut cache = self.cache.write();
+            let mut out = Vec::with_capacity(cache.len());
+            for mem in cache.iter_mut() {
+                let raw_energy = potential_energy(mem.time.absolute_ns, crate::model::decay_intensity(mem), 1.0);
+                mem.potential_energy = f32::max(raw_energy, mem.energy_floor);
+                let raw = bincode::serialize(&*mem)?;
+                out.push((mem.id.to_string(), crate::crc::encode_with_crc(&raw)));
+            }
+            out
+        };
         let txn = self.db.begin_write()?;
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
-            for mem in cache.iter_mut() {
-                let raw_energy = potential_energy(mem.time.absolute_ns, crate::model::decay_intensity(mem), 1.0);
-                // 取 max(formula, floor, current_boosted) 保留召回增强
-                mem.potential_energy = f32::max(raw_energy, f32::max(mem.energy_floor, mem.potential_energy));
-                let raw = bincode::serialize(&*mem)?;
-                let with_crc = crate::crc::encode_with_crc(&raw);
-                table.insert(mem.id.to_string().as_bytes(), with_crc.as_slice())?;
+            for (id, bytes) in &payload {
+                table.insert(id.as_bytes(), bytes.as_slice())?;
             }
         }
         txn.commit()?;
         Ok(())
     }
 
-    /// 以叙事锚点执行能量衰减（非墙上时钟）
+    /// 以叙事锚点执行能量衰减（非墙上时钟）。修正同 [`Store::decay_all`]。
     pub fn decay_all_narrative(&self, anchor_ns: i64) -> Result<()> {
-        let mut cache = self.cache.write();
-        let txn = self.db.begin_write()?;
-        {
-            let mut table = txn.open_table(TABLE_MEMORIES)?;
+        let payload: Vec<(String, Vec<u8>)> = {
+            let mut cache = self.cache.write();
+            let mut out = Vec::with_capacity(cache.len());
             for mem in cache.iter_mut() {
                 let raw_energy = potential_energy_narrative(
                     anchor_ns,
@@ -801,10 +828,17 @@ impl Store {
                     crate::model::decay_intensity(mem),
                     1.0,
                 );
-                mem.potential_energy = f32::max(raw_energy, f32::max(mem.energy_floor, mem.potential_energy));
+                mem.potential_energy = f32::max(raw_energy, mem.energy_floor);
                 let raw = bincode::serialize(&*mem)?;
-                let with_crc = crate::crc::encode_with_crc(&raw);
-                table.insert(mem.id.to_string().as_bytes(), with_crc.as_slice())?;
+                out.push((mem.id.to_string(), crate::crc::encode_with_crc(&raw)));
+            }
+            out
+        };
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(TABLE_MEMORIES)?;
+            for (id, bytes) in &payload {
+                table.insert(id.as_bytes(), bytes.as_slice())?;
             }
         }
         txn.commit()?;

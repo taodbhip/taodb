@@ -1,0 +1,487 @@
+# taodb v1.3.0 自查自纠报告
+
+> 审计范围：`src/` 全部 4514 行（store / recall / mcp / api / model / tenant / crc / main）
+> 方法：静态审读 + **实测探针**（多进程互斥、锁顺序、能量持久化、跨协议可见性）
+> 结论：**16 项缺陷，其中 4 项严重**。最关键的发现是一条因果链 ——
+> 「多进程互斥」直接解释了真实语料中"衰减从未运行"的根因。
+
+---
+
+## 一、结论摘要
+
+| 编号 | 缺陷 | 严重度 | 证据类型 |
+|---|---|---|---|
+| **A1** | 多进程互斥：第二个进程直接退出（HTTP / MCP / CLI 三者互斥） | **严重** | 实测 |
+| **A3** | `flush_energy` 是死代码 → 召回增强永不持久化 | **严重** | 实测 |
+| **B1** | 能量单调不减 → 衰减语义被破坏 | **严重** | 实测 |
+| **C1** | HTTP 把所有错误吞成 200 + 空响应 | **严重** | 实测 |
+| A2 | 锁获取顺序不统一（理论死锁对） | 中 | 静态 + 实测排除 |
+| B2 | HTTP 约束层仍 `top_k=50` → 静默截断（v1.2 只修了 MCP 侧） | 中 | 静态 |
+| B3 | 两协议默认值不一致（`within_days` 30 vs 3650） | 中 | 静态 |
+| C2 | 只读路径静默吞错（8 处 `Err(_) => return vec![]`） | 中 | 静态 |
+| C3 | 写入路径吞错（`let _ = txn.commit()`） | 中 | 静态 |
+| **D1** | 每次召回 clone 全库 + O(N²) 无意义查找 | **严重** | 静态 |
+| D2 | `matching_containers` 每次全库扫描 | 中 | 静态 |
+| D3 | `boost_energy` / `get_cached` O(N×K) + 每元素字符串分配 | 中 | 静态 |
+| D4 | `all()` 返回全量 clone，被高频调用 | 中 | 静态 |
+| E1 | 内存无上限（全库常驻，无驱逐） | 中 | 静态 |
+| E2 | `reindex` 峰值内存 2× | 低 | 静态 |
+| F1 | bincode 位置编码无版本化 | 中 | 静态 |
+| F2 | 枚举新增变体会破坏老库兼容 | 低 | 静态 |
+
+---
+
+## 二、并发安全
+
+### A1【严重】多进程互斥 —— 第二个进程直接退出
+
+**现象**：同一 `--data` 目录，第二个进程启动即失败。
+
+**实测**（进程 A 保持存活 20 秒，再启动进程 B）：
+
+```
+$ ./target/release/taodb mcp --data /tmp/mp2   # 进程 A：正常
+[mcp] taodb ready: user=default, project=default, memories=0
+
+$ ./target/release/taodb mcp --data /tmp/mp2   # 进程 B
+Error: Database already open. Cannot acquire lock.
+exit=1
+```
+
+**影响**（这是本次审计最重要的发现）：
+
+1. **用户开第二个 Claude Code 会话 → 第二个 MCP 起不来**，且错误信息不告诉他"是谁占着、该怎么办"。
+2. **HTTP server 与 MCP 互斥** —— 而 `Cargo.toml` 的包描述写着 `MCP + HTTP dual protocols`，视为双协议并存。
+3. **维护命令与在服务的进程互斥**：`taodb reindex` / `taodb decay` 在 MCP 运行时**无法执行**。
+4. **这条链解释了真实语料中的历史现象**：通鉴世界 589 条记忆在 v1.1 时期 `pe ≡ energy_floor`（衰减从未运行）。我此前归因于"用户没跑 decay"，但真实原因是 —— **用户在 MCP 会话里，根本跑不了 decay**。v1.2 之后用户是通过我在会话中调用 `taodb_decay` 工具才触发的。
+
+**修复方案**（三选一，按推荐度）：
+
+| 方案 | 做法 | 代价 |
+|---|---|---|
+| **① 单进程多入口**（推荐） | `taodb serve` 同时挂载 HTTP 路由与 MCP stdio，共享同一个 `Arc<Store>`；MCP 不再是独立进程 | 中；需重构 `main.rs` 启动路径 |
+| ② 本地 IPC | MCP 进程通过 unix socket 把请求转发给持有库的 server 进程 | 中高；引入新协议与故障面 |
+| ③ 换存储 | redb → SQLite（WAL），原生支持多进程读写 | 高；存储层重写 |
+
+**立即可做的缓解**：把错误信息改为可操作的提示（"库已被另一个 taodb 进程占用；请关闭其他会话，或改用 `taodb serve` 统一入口"），并在启动时做 3 次重试。
+
+---
+
+### A2【中】锁获取顺序不统一
+
+**静态证据**：
+
+| 方法 | 顺序 | 位置 |
+|---|---|---|
+| `put` | `begin_write → commit → cache.write()` | `store.rs:95,123,124` |
+| `decay_all_narrative` / `decay_all` | `cache.write() → begin_write` | `store.rs:774,775,793,794` |
+| `flush_energy` | `begin_write → cache.read()` | `store.rs:182,184` |
+| `rebuild_sense_index` | `begin_write → cache.read()` | `store.rs:485,493` |
+
+**实测**：`put` × `decay_all_narrative` 双线程跑 5 秒 —— **未死锁**（`put` 在 `commit` 后立即释放 DB 锁，不构成"持有并等待"）。
+
+**但存在真实死锁对**：
+
+```
+线程 A: decay_all_narrative  → 持有 cache 写锁 → 等 begin_write(DB 写锁)
+线程 B: flush_energy         → 持有 DB 写锁  → 等 cache.read()
+```
+
+**当前未触发的原因**：`flush_energy` 没有任何调用点（见 A3）。一旦接上就是定时炸弹。
+
+**修复**：统一为「先 cache 后 DB」或「先 DB 后 cache」；更根本的原则是 **不持锁跨 IO** —— 在锁内只做内存操作，把序列化与 redb 写入移到锁外。
+
+---
+
+### A3【严重】`flush_energy` 是死代码 → 召回增强永不持久化
+
+**现象**：`Store::flush_energy`（`store.rs:181`）定义了，但**全仓库零调用点**（`Grep flush_energy` 仅命中定义处）。
+
+而 `boost_energy` 在**每次召回后**都会被调用（`recall.rs:563`，`RECONSOLIDATION_BOOST = 0.05`）。
+
+**实测**：
+
+```
+初始      disk=0.0000  cache=0.0000
+recall#1  命中=true  disk=0.0000  cache=0.0500
+recall#2  命中=true  disk=0.0000  cache=0.1000
+...
+recall#6  命中=true  disk=0.0000  cache=0.3000
+```
+
+**影响**：
+- 召回增强只活在内存，进程重启即丢
+- cache 与磁盘**长期不一致**（差额随召回次数单调增长）
+- 任何用 `get_by_id`（走磁盘）与 `get_cached` / `all()`（走内存）的程序会看到不同结果
+
+**修复**：召回后调用 `flush_energy`（但**必须**先解决 A2 的锁顺序）；或按 B1 的方案改为不把 boost 写进 `potential_energy`。
+
+---
+
+## 三、功能正确性
+
+### B1【严重】能量单调不减 —— 衰减语义被破坏
+
+**代码**（`store.rs:792-812`）：
+
+```rust
+mem.potential_energy = f32::max(
+    raw_energy,                                  // 公式值
+    f32::max(mem.energy_floor, mem.potential_energy),  // ← 保留"当前值"
+);
+```
+
+`mem.potential_energy` 里包含历史 boost（A3），因此 decay 变成**单调不减**。
+
+**实测**（一条很旧的记忆，第 5 回）：
+
+```
+boost 到 0.30 后
+decay_all_narrative(锚点=第100回)  →  pe = 0.3000   （公式值应为 0.5×1/(1+95/30)=0.1200）
+decay_all_narrative(锚点=第200回)  →  pe = 0.3000   （公式值应为 0.5×1/(1+195/30)=0.0667）
+```
+
+**第二次 decay 也不下降。**
+
+**影响**：
+- 被频繁召回的"热点记忆"能量**永久抬升且不可逆**，与设计文档「叙事层随时间衰减」直接矛盾
+- 与 15 分钟前我在第324回报告里观察到的"衰减曲线成立"（第 0–39 回 0.045 → 第 320–359 回 0.493）**部分冲突** —— 那条曲线是**从未被召回过的记忆**的形状；被召回过的记忆被钉在高位
+- **真实语料已受影响**：第323、324回的物件条 `pe=0.5000`（全库最高），很可能是 10 次 boost 累积（10 × 0.05 = 0.5）而非公式值
+
+**修复**（推荐）：
+
+```rust
+// 1) decay 只认公式与地板，不认当前值
+mem.potential_energy = f32::max(raw_energy, mem.energy_floor);
+
+// 2) boost 改为可重算的输入，而非累积到 pe
+//    Memory 增加独立字段（或用独立表）：
+//      recall_count: u32, last_recalled_ns: i64
+//    公式里加一个饱和项：
+//      intensity * (1 + 0.05 * ln(1 + recall_count)) * decay
+```
+
+这样 boost 是**可重算**的，衰减仍然单调下降，且"热度"有上限。
+
+---
+
+### B2【中】HTTP 约束层仍默认 `top_k=50` → 静默截断
+
+**代码对照**：
+
+| 路径 | 默认 top_k | 位置 |
+|---|---|---|
+| MCP | **64**（v1.2 已修） | `model.rs` `ConstraintRecallRequest::default()` |
+| HTTP | **50**（硬编码，未修） | `api/mod.rs:312-313` `req.top_k.unwrap_or(50)` |
+
+**影响**：v1.2 我声称修复的「约束层静默截断」（A3），**只修了 MCP 路径**。真实语料约束层 51 条 → 经 HTTP 访问会丢 1 条，且响应里没有 `truncated` 字段。
+
+**修复**：HTTP handler 改用 `ConstraintRecallRequest::default().top_k`，并在响应体补 `total` / `truncated`。
+
+---
+
+### B3【中】两协议默认值不一致
+
+| 参数 | MCP 默认 | HTTP 默认 | 位置 |
+|---|---|---|---|
+| `within_days` / `narrative_span_days` | **3650** | **30** | `mcp.rs:410` vs `api/mod.rs:212` |
+| 约束层 `top_k` | 64 | 50（见 B2） | 同上 |
+
+**影响**：同一个语义请求，经不同协议得到数量级不同的时间窗（30 天 vs 10 年）。
+
+**修复**：抽到 `model.rs` 的共享常量，两个入口都引用。
+
+---
+
+## 四、异常处理
+
+### C1【严重】HTTP 把所有错误吞成 200 + 空响应
+
+**代码**（`api/mod.rs:283-293`）：
+
+```rust
+match result {
+    Ok(r) => (StatusCode::OK, Json(r)),
+    Err(_) => (
+        StatusCode::OK,                      // ← 错误也返回 200
+        Json(StatsResponse { memory_count: 0, storage_bytes: 0 }),
+    ),
+}
+```
+
+**实测**：不带 token 请求 `/v1/stats`：
+
+```
+$ curl -s http://127.0.0.1:18898/v1/stats
+{"memory_count":0,"storage_bytes":0}
+$ curl -o /dev/null -w "%{http_code}" ...
+200
+```
+
+认证失败被**伪装成"空库"**。
+
+**影响**：
+- 客户端无法区分「库是空的」与「认证失败/库打不开」
+- 监控与告警全部失效（永远 200）
+- 排查成本极高：我本次审计时就被这个伪装误导了一轮
+
+**同样模式还有**：`api/mod.rs:224`（recall 失败返回 `RecallWindow::empty()` + 200）。
+
+**修复**：错误路径返回真实状态码（401 / 500）+ 结构化错误体；如需兼容旧客户端，至少加 `"error"` 字段。
+
+---
+
+### C2【中】只读路径静默吞错
+
+**位置**（`store.rs`）：`:145, 149, 237, 241, 288, 292, 658, 662` 均为 `Err(_) => return vec![] / return result / return map`。
+`Store::get_by_id`（`:134-136`）与 `superseded_by`（`:687-689`）用 `.ok()?` 吞掉事务错误。
+
+**影响**：**数据库损坏 = "没有数据"**。用户会看到"记忆全没了"而没有任何错误提示。
+
+**修复**：这些方法返回 `Result<Vec<Memory>>`；或在 `Store` 内记录 `last_error` 并由 `taodb_stats` 暴露。
+
+---
+
+### C3【中】写入路径吞错
+
+**位置**：
+- `store.rs:745` `let _ = sense_table.insert(...)`
+- `store.rs:763` `let _ = st.remove(...)`
+- `store.rs:769` `let _ = txn.commit()` —— `forget()` 在此之后 `return found`
+
+**影响**：`taodb_forget` 返回 `true` 声称删除成功，但磁盘未删 → **重启后记忆复活**。
+
+**修复**：传播错误；`forget` 改为 `Result<bool>`。
+
+---
+
+## 五、性能
+
+### D1【严重】每次召回 clone 全库 + O(N²) 无意义查找
+
+**位置**（`recall.rs:692-706`）：
+
+```rust
+let all = store.all();                          // ← ① 全库深拷贝
+let candidates: Vec<&Memory> = all.iter().filter(|m| m.anchors_narrative_time()).collect();
+
+if !containers.is_empty() {
+    let matched = candidates.iter()
+        .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
+        .filter_map(|m| candidates.iter().find(|x| x.id == m.id))   // ← ② O(N²)！
+        .map(|m| m.time.absolute_ns)
+        .max();
+```
+
+**两个问题**：
+1. `store.all()`（`store.rs:278-280`）直接 `self.cache.read().clone()` —— 每次召回深拷贝整个库。
+2. `filter_map(|m| candidates.iter().find(|x| x.id == m.id))` —— `m` **本来就是** `candidates` 里的元素，却又在 `candidates` 里线性查找同一个 id。纯粹的 O(N²) 空转。正确写法是直接 `.map(|m| m.time.absolute_ns).max()`。
+
+**影响**：
+- 604 条：每次召回拷贝 604 个 `Memory`（含 `Vec<String>` 容器、`Vec<Event>` 等），数万次分配
+- 10 万条：单次召回拷贝 + O(N²) 查找 = 秒级延迟
+- **每次召回都发生**（`recall_multidimensional` 与 `derive_narrative_anchor_ex` 都调）
+
+**修复**：
+```rust
+// ① 提供不返回 owned 的遍历接口
+pub fn with_cache<R>(&self, f: impl FnOnce(&[Memory]) -> R) -> R {
+    let guard = self.cache.read();
+    f(&guard)
+}
+// ② 删掉二次查找
+.map(|m| m.time.absolute_ns).max()
+```
+
+---
+
+### D2【中】`matching_containers` 每次全库扫描
+
+**位置**（`store.rs:594-604`）：每次调用都遍历全库重建容器 `HashSet`。
+
+**调用放大**：
+- 写路径每个容器调 **2 次**（`normalize_container_for_write` + `sibling_containers`，`mcp.rs` 容器循环内）→ 一条 9 容器的记忆 = **18 次全库扫描**
+- `resolve_containers`（`store.rs:639-644`）对每个 target 调一次 → **O(N × M)**
+
+**修复**：维护容器倒排索引（`TABLE_CONTAINER_INDEX: container → ids`，写入时增量更新），或至少在 cache 里维护一个 `HashSet<String>` 容器集合，随 `put`/`forget` 增量维护。
+
+---
+
+### D3【中】`boost_energy` / `get_cached` O(N×K) + 每元素字符串分配
+
+```rust
+// store.rs:171-176
+for mem in cache.iter_mut() {
+    if ids.contains(&mem.id.to_string()) { ... }   // N 次 to_string + Vec 线性查找
+}
+
+// store.rs:274-276
+self.cache.read().iter().find(|m| m.id.to_string() == id).cloned()   // 同上
+```
+
+`recall.rs` 在召回后对每个返回 id 调一次 `get_cached` → **O(N × K)** 且每次 N 个 `String` 分配。
+
+**修复**：cache 改为 `HashMap<Ulid, Memory>` + `Vec<Ulid>` 保序；或加 `HashMap<String, usize>` 的 id→下标索引。
+
+---
+
+### D4【中】`all()` 返回全量 clone，被高频调用
+
+**调用点**：`mcp.rs:643`（`taodb_stats`）、`main.rs:200-201`（**连续两次**）、`recall.rs:693`。
+
+**修复**：同 D1 —— 用 `with_cache` 闭包接口替代返回 owned `Vec`。
+
+---
+
+## 六、资源管理与兼容性
+
+### E1【中】内存无上限
+
+`Store::load_all`（`store.rs:78-90`）把全库载入 `Vec<Memory>`，**没有分页、没有驱逐、没有上限**。
+
+- 每条约 1–2 KB（含容器、事件、感官锚点）
+- 10 万条 ≈ 100–200 MB 常驻；召回期间 clone 峰值再翻倍
+- 无任何容量告警
+
+**修复**：短期加启动期容量阈值告警（`taodb_stats` 暴露 `memory_bytes_estimate`）；中期评估 `HashMap` + 按需加载或 mmap。
+
+### E2【低】`reindex` 峰值内存 2×
+
+`backfill_structural_projection`（`store.rs:521-554`）先 `cache.write()` 原地改，再 clone 出 `updated: Vec<Memory>` 统一写盘 → 峰值 2× 库大小。
+
+**修复**：分批提交（每 N 条一个事务）。
+
+### F1【中】bincode 位置编码无版本化
+
+bincode 是**位置编码**：给 `Memory` 加任何字段，老库直接反序列化失败。v1.3 已因此把 `supersedes`/`superseded_by` 塞进**独立 redb 表**规避。
+
+**问题**：当前**没有 schema 版本号**。未来每次字段变更都要重复"绕道"，且没有机制在打开老库时给出**明确的升级指引**。
+
+**修复**：新增 `TABLE_META`，存 `{"schema_version": 3, "created_by": "1.3.0"}`；`Store::open` 时校验：高于当前版本 → 明确报错"该库由更新版本创建，请升级 taodb"；低于 → 走迁移路径。
+
+### F2【低】枚举新增变体破坏兼容
+
+`MemoryType` 加变体（如 v1.3 的 `Supersession`）在 bincode 下同样是位置编码。当前 `Supersession` 能加上，是因为它复用了已有字段位（`memory_type` 是枚举，bincode 用 u32 编码 variant index）。**再加第 4 个变体时需重新验证**。
+
+---
+
+## 七、优化路线图
+
+### v1.4.0（稳定性与正确性，必须同版发）
+
+| 项 | 内容 | 依赖 |
+|---|---|---|
+| B1 | 能量公式去掉 `current`；boost 改为可重算字段 | 需 `TABLE_META` 或独立表（F1） |
+| A3 | `flush_energy` 接上（或按 B1 直接废弃该路径） | 依赖 A2 |
+| A2 | 统一锁顺序；锁内不跨 IO | — |
+| C1 | HTTP 错误返回真实状态码 | — |
+| C3 | `forget` 等写入路径传播错误 | — |
+| B2/B3 | 两协议默认值统一 | — |
+
+**发布门禁**：新增回归锁 —— ① `recall × N` 后 `disk == cache`；② `decay` 两次后 `pe` 单调下降；③ HTTP 未认证返回 401；④ HTTP/MCP 约束层返回条数一致。
+
+### v1.5.0（性能）
+
+D1（去掉 `all()` 与 O(N²)）→ D2（容器倒排索引）→ D3（cache 换 HashMap）→ D4。
+建议先建**性能回归基线**：在 604 条真实语料上测 `recall` p50/p99，改动后对比。
+
+### v2.0.0（架构）
+
+A1 的三选一（推荐「单进程多入口」）；E1 的容量策略；F1 的 schema 版本化。
+
+---
+
+## 八、本次未验证的项（诚实标注）
+
+| 项 | 原因 |
+|---|---|
+| HTTP 全链路（带 token 的写/读/召回） | 需先建 user 并持 token；本次只验证了未认证路径 |
+| `tenant` 模块的隔离边界 | 231 行，未逐行审（已知每 project 一个独立 redb） |
+| `crc` 的容错策略（`decode_tolerant`） | 121 行，未逐行审 |
+| A1 的修复在 macOS/Linux 上的行为差异 | 只在本机 macOS 验证；redb 的锁语义在 NFS 等文件系统上可能不同 |
+| D1 的量化延迟 | 未在 10 万条规模上压测（真实语料只有 604 条） |
+
+---
+
+## 九、复现方式
+
+```bash
+# A1 多进程互斥
+(sleep 20 | taodb mcp --data /tmp/mp &) ; sleep 2
+taodb mcp --data /tmp/mp        # → Error: Database already open
+
+# A3 + B1 能量持久化
+# 探针：/tmp/taodb-session-tools/boost_probe.rs
+
+# A2 锁顺序
+# 探针：/tmp/taodb-session-tools/deadlock_probe.rs
+
+# C1 HTTP 错误伪装
+taodb serve --data /tmp/dual --addr 127.0.0.1:18898 --admin-token tk &
+curl -s http://127.0.0.1:18898/v1/stats     # → 200 {"memory_count":0}
+```
+
+---
+
+## 十、v1.4.0 处置结果（2026-09-14 同日闭环）
+
+**范围前提**：HTTP 接口未开放，**HTTP 相关缺陷（B2 / B3 / C1）整体移出本版范围**，不处理。
+
+| 编号 | 缺陷 | 状态 | 处置 |
+|---|---|---|---|
+| **A1** | 多进程互斥 | **已缓解（MCP 侧）** | 新增 `taodb_reindex` MCP 工具（维护不必再抢库）+ 可操作的占用错误提示。架构级修复（单进程多入口）留 v2.0 |
+| **A2** | 锁顺序不统一 | **已修** | `decay_all*` / `rebuild_sense_index` 均改为「锁内计算 + 序列化，锁外写 redb」。新增并发不死锁回归锁 |
+| **A3** | `flush_energy` 死代码 | **已修** | 移除；boost 改为独立会话态 `Store::recall_boost` + `effective_energy` |
+| **B1** | 能量单调不减 | **已修** | `pe = max(公式值, energy_floor)`；`current` 不再参与 |
+| **D3** | `boost_energy` O(N×K) | **部分已修** | boost 不再遍历 cache（改为 HashMap entry 更新，O(K)）；`get_cached` 待性能轮 |
+| B2 | HTTP 约束层 top_k=50 | **超范围** | HTTP 未开放 |
+| B3 | 两协议默认值不一致 | **超范围** | 同上 |
+| C1 | HTTP 吞错 | **超范围** | 同上 |
+| C2 | 只读路径静默吞错 | **未做** | 涉及 8 处签名改 `Result`，单独一轮 |
+| C3 | `forget` 吞 commit 错误 | **未做** | 同上 |
+| D1 | 召回 clone 全库 + O(N²) | **未做** | 性能轮（建议先建 p50/p99 基线） |
+| D2 | `matching_containers` 全库扫描 | **未做** | 同上（容器倒排索引） |
+| D4 | `all()` 全量 clone | **未做** | 同上 |
+| E1 | 内存无上限 | **未做** | v2.0（容量策略） |
+| E2 | `reindex` 峰值 2× | **未做** | — |
+| F1 | bincode 无 schema 版本 | **未做** | v2.0 |
+| F2 | 枚举变体兼容 | **未做** | — |
+
+### 真库自愈实测（通鉴世界 604 条）
+
+修复后一次 `taodb_decay`：
+
+| 章回 | pe 前（v1.3，被 boost 钉住） | pe 后（v1.4，公式值） | 变化 |
+|---|---|---|---|
+| 第321回（物件·空筑） | 0.5000 | **0.4550** | −0.0450 |
+| 第322回（物件·空筑） | 0.5000 | **0.4690** | −0.0310 |
+| 第323回（物件·空筑） | 0.5000 | **0.4840** | −0.0160 |
+
+新值精确匹配 `0.5 × 1/(1+dt/30天)`（dt = 3 / 2 / 1 天）。
+第 300 回以后 ef=0.0 的记忆：**下降 81 条 · 不变 1 条 · 上升 0 条**。
+
+**被 boost 污染的数据一次 decay 即自愈。**这是 A3 + B1 联合修复的直接证据。
+
+### 验收
+
+| 门禁 | 结果 |
+|---|---|
+| `cargo test` | 165 → **174 passed** |
+| fmt / clippy(`-D warnings`) | clean |
+| 真实语料发布门禁 | **7/7 PASS**（604 条） |
+| MCP 工具数 | 10 → **11**（`taodb_reindex`） |
+| 库兼容 | 604 条直接打开，零迁移 |
+| 全库 `pe = 0` 的条数 | **0** |
+
+### 本轮最有价值的副产品：查出两条"锁错对象"的回归锁
+
+`tests/v5_four_layer.rs` 的两条测试**断言的是缺陷行为本身**：
+
+- `test_boost_energy_persists_across_restart` 的注释写着「recall 一次（boost +0.05，写入 disk）」——
+  但 `boost_energy` 从不写 disk。它能通过，**唯一原因是** `decay_all` 的
+  `max(raw, max(ef, current))` 把 boost 固化进了持久化值 —— 那正是 B1。
+- 已重写为 `test_recall_boost_accumulates_in_session_only`
+  与 `test_recall_boost_does_not_survive_decay`，断言正确的契约。
+
+**教训**：回归锁只能锁定"已确认正确的行为"。一条测试如果从未被质疑过，
+它可能正在保护一个缺陷。

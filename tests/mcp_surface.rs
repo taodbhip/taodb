@@ -64,10 +64,32 @@ fn r8_narrative_recall_exposed_as_mcp_tool() {
 }
 
 #[test]
-fn r8_tool_count_is_ten() {
+fn r8_tool_count_is_eleven() {
     let mcp = src("mcp.rs");
     let n = mcp.matches("Tool::new(").count();
-    assert_eq!(n, 10, "v1.1 为 9 个工具，v1.2 新增 taodb_recall_narrative，实际 {n}");
+    assert_eq!(
+        n, 11,
+        "v1.1=9 · v1.2 新增 taodb_recall_narrative(10) · v1.4 新增 taodb_reindex(11)，实际 {n}"
+    );
+}
+
+#[test]
+fn r12_reindex_is_available_over_mcp() {
+    // A1 缓解：CLI 维护命令无法在 MCP 会话持库时执行 —— 维护必须能走 MCP
+    let mcp = src("mcp.rs");
+    assert!(mcp.contains("\"taodb_reindex\""), "必须暴露 taodb_reindex 工具");
+    assert!(
+        mcp.contains("backfill_structural_projection"),
+        "工具必须真正调用回填实现，而不是只声明"
+    );
+}
+
+#[test]
+fn r12_open_failure_explains_the_lock() {
+    // A1 缓解：多进程互斥时必须给出可操作提示，而不是裸 "Database already open"
+    let mcp = src("mcp.rs");
+    assert!(mcp.contains("already open"), "必须识别占用错误");
+    assert!(mcp.contains("taodb_reindex"), "提示里必须给出 MCP 侧的替代路径");
 }
 
 #[test]

@@ -43,7 +43,20 @@ impl TaodbMcp {
             .join(&project_id)
             .join("db");
         std::fs::create_dir_all(&project_path)?;
-        let store = Store::open(&project_path)?;
+        let store = Store::open(&project_path).map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("already open") {
+                anyhow::anyhow!(
+                    "无法打开 taodb 库：{msg}\n\
+                     原因：该库已被另一个 taodb 进程占用（另一个 MCP 会话、HTTP server，或 reindex/decay 等 CLI 命令）。\n\
+                     处理：关闭其它 taodb 会话后重试。维护操作请改用 MCP 工具 taodb_reindex / taodb_decay，无需另起进程。\n\
+                     库路径：{}",
+                    project_path.display()
+                )
+            } else {
+                e
+            }
+        })?;
 
         let project_instructions = Self::load_project_instructions();
 
@@ -137,6 +150,11 @@ impl TaodbMcp {
             Tool::new(
                 "taodb_decay",
                 "Trigger potential energy decay across all memories using narrative time anchor. Memories below their energy_floor are protected. Run periodically.",
+                schema(json!({"type":"object","properties":{}})),
+            ),
+            Tool::new(
+                "taodb_reindex",
+                "Backfill structured container prefixes ('感官:' / '身体标记:' / '情绪:') into the field indexes (senses / body_state.sensations / emotion) and rebuild the sense index. Idempotent. (v1.4) Prefer this over the `taodb reindex` CLI while an MCP session is active — the CLI cannot open the database that this session already holds. Run after upgrading, or when taodb_stats reports a 0% field fill.",
                 schema(json!({"type":"object","properties":{}})),
             ),
             // ── v2: 三层召回 ──
@@ -682,6 +700,25 @@ impl TaodbMcp {
                     Err(e) => err(&e.to_string()),
                 }
             }
+            "taodb_reindex" => match self.store.backfill_structural_projection() {
+                Ok((processed, senses, body, emotion)) => {
+                    let all = self.store.all();
+                    let senses_filled = all.iter().filter(|m| !m.senses.is_empty()).count();
+                    let emotion_filled = all.iter().filter(|m| !m.emotion.is_empty()).count();
+                    ok(json!({
+                        "ok": true,
+                        "scanned": processed,
+                        "senses_projected": senses,
+                        "body_projected": body,
+                        "emotion_projected": emotion,
+                        "senses_filled": senses_filled,
+                        "emotion_filled": emotion_filled,
+                        "memory_count": all.len(),
+                        "note": "结构化容器前缀已回填进字段索引（幂等）。如需按叙事时间重算能量，接着调用 taodb_decay。",
+                    }))
+                }
+                Err(e) => err(&e.to_string()),
+            },
             // ── v2: 三层召回 ──
             "taodb_recall_constraints" => {
                 let req = crate::model::ConstraintRecallRequest {

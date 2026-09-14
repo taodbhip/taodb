@@ -1,7 +1,8 @@
 //! taodb v0.5 专属测试 — 四层记忆模型
 //!
 //! 覆盖：
-//! - boost_energy 持久化 + 多次累加
+//! - 召回加成是**会话态**（v1.4 起不写入持久化 energy）
+//! - decay 不固化历史加成（修 B1 能量单调不减）
 //! - energy_floor 永久下限
 //! - energy_range 高能触发
 //! - min_energy 过滤最终 window
@@ -28,17 +29,24 @@ fn tempdir() -> tempdir::TempDir {
 }
 
 #[test]
-fn test_boost_energy_persists_in_cache() {
-    // 1) 写一条记忆
-    // 2) recall 一次 → boost +0.05
-    // 3) recall 第二次 → 看到 energy 累加
+fn test_recall_boost_accumulates_in_session_only() {
+    // v1.4 契约：召回加成是**会话态** ——
+    //   累加体现在 `effective_energy()` 上；持久化的 `potential_energy` 不随之改变。
+    // v1.3 及更早把加成直接写在 `potential_energy` 上，导致内存与磁盘长期不等。
     let dir = tempdir();
     let store = Store::open(dir.path()).unwrap();
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let m = make_memory_with_emotion("boost test", now, 0.5, 0.0);
+    let id = m.id.to_string();
     store.put(&m).unwrap();
     store.decay_all().unwrap();
-    let e0 = store.get_by_id(&m.id.to_string()).unwrap().potential_energy;
+
+    let persisted0 = store.get_by_id(&id).unwrap().potential_energy;
+    assert_eq!(
+        store.effective_energy(&id, persisted0),
+        persisted0,
+        "未召回时有效能量应等于持久化能量"
+    );
 
     let query = Query {
         text: "x".into(),
@@ -46,27 +54,28 @@ fn test_boost_energy_persists_in_cache() {
         context_space: SpatialCoord::default(),
         body_state: None,
     };
-    let r1 = recall_window_with_options(&store, &query, 5, 30, 0.0);
-    let e1 = r1.memories[0].potential_energy;
 
-    let r2 = recall_window_with_options(&store, &query, 5, 30, 0.0);
-    let e2 = r2.memories[0].potential_energy;
-
-    let r3 = recall_window_with_options(&store, &query, 5, 30, 0.0);
-    let e3 = r3.memories[0].potential_energy;
-
-    // 每次 boost +0.05
-    assert!((e1 - e0 - 0.05).abs() < 0.01, "e1={} e0={} delta={}", e1, e0, e1 - e0);
-    assert!((e2 - e1 - 0.05).abs() < 0.01, "e2={} e1={} delta={}", e2, e1, e2 - e1);
-    assert!((e3 - e2 - 0.05).abs() < 0.01, "e3={} e2={} delta={}", e3, e2, e3 - e2);
+    for i in 1..=3u32 {
+        let r = recall_window_with_options(&store, &query, 5, 30, 0.0);
+        let pe = r.memories[0].potential_energy;
+        let eff = store.effective_energy(&id, pe);
+        assert!(
+            (eff - persisted0 - 0.05 * i as f32).abs() < 0.01,
+            "第 {i} 次召回后会话内应累加 0.05：eff={eff} base={persisted0}"
+        );
+        assert!(
+            (pe - persisted0).abs() < 1e-6,
+            "持久化 pe 不得被 boost 改写（disk 必须等于 cache）：pe={pe} base={persisted0}"
+        );
+    }
 }
 
 #[test]
-fn test_boost_energy_persists_across_restart() {
-    // 1) 写一条记忆
-    // 2) recall 一次（boost +0.05，写入 disk）
-    // 3) 重启 Store（从 disk reload）
-    // 4) 看到 boost 后的 energy
+fn test_recall_boost_does_not_survive_decay() {
+    // v1.4 契约（修 B1 能量单调不减）：
+    //   decay 只按 `max(公式值, floor)` 重算，**不保留历史加成**。
+    // v1.3 的实现是 `max(raw, max(ef, current))` —— 把 boost 钉死，能量只涨不跌；
+    // 本条测试是它的反面：加成既不得被 decay 固化，也不得跨会话存活。
     let dir = tempdir();
     let store = Store::open(dir.path()).unwrap();
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -82,19 +91,19 @@ fn test_boost_energy_persists_across_restart() {
         context_space: SpatialCoord::default(),
         body_state: None,
     };
-    let _r1 = recall_window_with_options(&store, &query, 5, 30, 0.0);
-    store.decay_all().unwrap(); // 持久化 boosted energy
-    drop(store);
+    let _ = recall_window_with_options(&store, &query, 5, 30, 0.0);
 
-    // 重启 — 从 disk reload
-    let store2 = Store::open(dir.path()).unwrap();
-    let e1 = store2.get_by_id(&id).unwrap().potential_energy;
+    store.decay_all().unwrap();
+    let e1 = store.get_by_id(&id).unwrap().potential_energy;
     assert!(
-        (e1 - e0 - 0.05).abs() < 0.01,
-        "boost not persisted: e0={} e1={}",
-        e0,
-        e1
+        (e1 - e0).abs() < 1e-6,
+        "decay 应回到公式值/地板，不得固化 boost：e0={e0} e1={e1}"
     );
+
+    drop(store);
+    let store2 = Store::open(dir.path()).unwrap();
+    let e2 = store2.get_by_id(&id).unwrap().potential_energy;
+    assert!((e2 - e0).abs() < 1e-6, "重启后不应看到 boost：e0={e0} e2={e2}");
 }
 
 #[test]

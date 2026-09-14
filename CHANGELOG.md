@@ -2,6 +2,75 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.4.0] - 2026-09-14
+
+**主题：修能量语义与锁顺序 —— 让衰减真的会降下来。**
+
+v1.3.0 自查自纠（`SELF_AUDIT_v1.3.md`）发现的 4 项严重缺陷中的 3 项，
+外加多进程互斥的 MCP 侧缓解。**HTTP 接口未开放，HTTP 相关缺陷不在本版范围。**
+
+### Fixed
+
+- **B1 能量单调不减（严重）**：`decay_all*` 的
+  `pe = max(raw, max(ef, current))` 把历史召回加成钉死 —— 被召回过的记忆
+  **只涨不跌**。实测：boost 到 0.30 后两次 decay 均不下降（公式值应为 0.120 / 0.067）。
+  改为 `pe = max(公式值, energy_floor)`。
+- **A3 召回加成污染持久化值（严重）**：`boost_energy` 直接改写
+  `Memory::potential_energy`，而 `flush_energy` **从未被任何地方调用** ->
+  内存与磁盘长期不等。现在加成存在独立的会话态（`Store::recall_boost`），
+  由新增的 `Store::effective_energy` 在打分时叠加。持久化 `pe` 恒等于公式值。
+  移除死代码 `Store::flush_energy`。
+- **A2 锁顺序不统一**：`decay_all*`（持 cache 写锁等 DB）与
+  `rebuild_sense_index`（持 DB 写事务等 cache 锁）互为反向的锁顺序。
+  两者都改为「锁内计算 + 序列化，锁外写 redb」—— 不再持锁跨 IO。
+
+### Added
+
+- **`taodb_reindex` MCP 工具（第 11 个）** —— A1 缓解：CLI 维护命令在 MCP
+  会话持库时**无法打开数据库**（redb 单进程锁），维护必须能走 MCP。
+  `taodb_decay` 本就已是 MCP 工具，现在回填也有了。
+- **可操作的启动错误**：库被占用时不再只报 `Database already open`，
+  而是说明占用方（另一个 MCP 会话 / HTTP server / CLI）并给出 MCP 侧替代路径。
+- `Store::effective_energy` / `Store::clear_recall_boost`
+
+### Changed
+
+- 召回打分、`min_energy` 过滤、`energy_range`、`why` 展示全部改用
+  「会话内有效能量」，口径统一
+- `Store::flush_energy` **移除**（其用途与正确衰减语义冲突）
+
+### 验收
+
+- `cargo test`：165 -> **174 passed**
+- 新增 `tests/energy_semantics.rs`（7 条）：衰减单调、加成不固化、disk==cache、
+  `energy_range` 口径、floor 保护、**decay x rebuild_sense_index 并发不死锁**
+- **两条旧测试锁定的是缺陷行为**，已重写：
+  `test_boost_energy_persists_in_cache` -> `test_recall_boost_accumulates_in_session_only`；
+  `test_boost_energy_persists_across_restart` -> `test_recall_boost_does_not_survive_decay`
+  （前者靠 `decay_all` 把 boost 固化，正是 B1 本身）
+- fmt / clippy(`-D warnings`) clean
+
+### 真库实测（通鉴世界 604 条）
+
+修复后一次 `taodb_decay`：
+
+| 章回 | pe 前 | pe 后 | 变化 |
+|---|---|---|---|
+| 第321回（物件·空筑） | 0.5000 | **0.4550** | -0.0450 |
+| 第322回（物件·空筑） | 0.5000 | **0.4690** | -0.0310 |
+| 第323回（物件·空筑） | 0.5000 | **0.4840** | -0.0160 |
+
+新值精确匹配 `0.5 x 1/(1+dt/30天)`；第 300 回以后 **下降 81 条 · 不变 1 条 · 上升 0 条**。
+**被 boost 污染的数据一次 decay 即自愈；全库 `pe=0` 的 0 条。**
+
+### 未纳入本版（明确记录）
+
+- C2 只读路径静默吞错（8 处 `Err(_) => return vec![]`）—— 签名重构，单独一轮
+- C3 `forget` 吞 `txn.commit()` 错误 —— 同上
+- D1-D4 性能（每次召回 clone 全库 + O(N^2) 查找、容器全库扫描等）
+- E1 内存上限、F1 schema 版本化
+- A1 的架构级修复（单进程多入口）—— 本版只做 MCP 侧缓解
+
 ## [1.3.0] - 2026-09-14
 
 **主题：消除写入侧的有损改写，补上衰减强度的来源，并把"写了也不生效"的字段通道修通。**
