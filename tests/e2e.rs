@@ -145,7 +145,7 @@ fn test_forget_memory() {
     let id = m.id.to_string();
     store.put(&m).unwrap();
     assert_eq!(store.count(), 1);
-    assert!(store.forget(&id));
+    assert!(store.forget(&id).expect("forget 不应失败"));
     assert_eq!(store.count(), 0);
     assert!(store.get_by_id(&id).is_none());
 }

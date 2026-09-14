@@ -441,7 +441,7 @@ async fn handle_forget(
     let result = (|| -> anyhow::Result<bool> {
         let (_, uid, pid) = require_user_project(&headers, &state)?;
         let store = state.get_or_open_store(&uid, &pid)?;
-        Ok(store.forget(&memory_id))
+        store.forget(&memory_id)
     })();
     match result {
         Ok(true) => (StatusCode::OK, Json(serde_json::json!({"ok":true,"deleted":memory_id}))),

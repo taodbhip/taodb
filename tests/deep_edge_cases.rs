@@ -275,7 +275,7 @@ fn deep_08_forget_cleans_all_traces() {
     let id = m.id.to_string();
     store.put(&m).unwrap();
 
-    assert!(store.forget(&id));
+    assert!(store.forget(&id).expect("forget 不应失败"));
 
     // 查 memory
     assert!(store.get_by_id(&id).is_none(), "memory 表应删除");
@@ -473,7 +473,7 @@ fn deep_15_sense_index_with_forget_and_reput() {
     let m1 = make_narrative("旧涩", t, vec![], vec![("触觉", "涩", 0.9)]);
     let id1 = m1.id.to_string();
     store.put(&m1).unwrap();
-    store.forget(&id1);
+    store.forget(&id1).expect("forget 不应失败");
 
     // re-put 新涩感
     let m2 = make_narrative("新涩", t, vec![], vec![("触觉", "涩", 0.8)]);

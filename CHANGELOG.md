@@ -2,6 +2,57 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.5.0] - 2026-09-14
+
+**主题：让"失败"与"没有数据"分开 —— 消除静默吞错。**
+
+沿用 v1.3.0 自查自纠的编号（C2 / C3）。HTTP 接口未开放，仍不在范围内。
+
+### Fixed
+
+- **C3 写入路径吞错**：`Store::forget` 用 `let _ = txn.commit()` 吞掉提交错误 ——
+  会在**磁盘未删**的情况下返回 `true`（"删掉了"），重启后记忆复活。
+  签名由 `bool` 改为 `Result<bool>`：`Ok(true)` 删除成功 / `Ok(false)` 不存在 /
+  `Err` 写入失败。同时 sense_index 与 supersession 的清理失败也改为传播，
+  且 **cache 更新移到 commit 成功之后**（此前若 commit 失败会出现"磁盘没写、内存已删"）。
+- **C2 只读路径吞错**：`get_by_id` / `time_range` / `window_memories` /
+  `get_ids_by_senses` / `superseded_map` / `superseded_by` 共 8 处
+  `Err(_) => return vec![]` —— **库损坏与"没有数据"长得一模一样**。
+  现在失败时把原因记入 `Store::last_error()`。
+
+### Added
+
+- `Store::last_error()` / `Store::clear_last_error()`
+- **`taodb_stats` 新增 `last_error` 字段** —— `null` 才表示"真的没有数据"
+- 环境变量 `TAODB_STRICT_ERRORS=1` 可把被吞的错误同时打到 stderr
+
+### Changed
+
+- `Store::forget` 返回类型 `bool` -> `Result<bool>`（**破坏性**）
+- `taodb_forget` 现在区分三种结果：删除成功 / 不存在 / 写入失败
+  （v1.4 及更早，写入失败会静默返回成功）
+
+### 为什么 C2 不改签名
+
+审计报告原本建议把只读路径全部改为 `Result`。实测统计：涉及 **40 处调用点**
+（含 30 处测试）。改用 `last_error` 槽 —— 同样达到"错误可见"的目标，且零破坏。
+逐条可在 `taodb_stats.last_error` 观测。
+
+### 验收
+
+- `cargo test`：174 -> **182 passed**
+- 新增 `tests/error_visibility.rs`（6 条）：forget 三分支语义、
+  **删除跨重启持久化**、派生索引清理、健康库 `last_error` 为 None
+- `tests/mcp_surface.rs` 新增 2 条：stats 暴露 last_error、forget 三态区分
+- MCP 冒烟实测：删除存在的 -> `ok:true`；再删 -> `isError:true "memory not found"`
+- fmt / clippy(`-D warnings`) clean；真实语料门禁 7/7 PASS
+
+### 仍未做（明确记录）
+
+C2 的"真实 IO 错误路径"未能在测试中构造（需损坏的存储层）；
+`tests/error_visibility.rs` 锁定的是契约与机制，已在文件头注明。
+D1-D4 性能、E1 内存上限、F1 schema 版本化、A1 架构级 —— 待后续。
+
 ## [1.4.0] - 2026-09-14
 
 **主题：修能量语义与锁顺序 —— 让衰减真的会降下来。**

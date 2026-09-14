@@ -485,3 +485,55 @@ curl -s http://127.0.0.1:18898/v1/stats     # → 200 {"memory_count":0}
 
 **教训**：回归锁只能锁定"已确认正确的行为"。一条测试如果从未被质疑过，
 它可能正在保护一个缺陷。
+
+---
+
+## 十一、v1.5.0 处置结果 —— C2 / C3（2026-09-14 同日闭环）
+
+| 编号 | 缺陷 | 状态 | 处置 |
+|---|---|---|---|
+| **C3** | 写入路径吞错 | **已修** | `Store::forget` 由 `bool` 改 `Result<bool>`；三类结果分离（成功/不存在/写入失败）；sense_index 与 supersession 的清理失败改为传播；**cache 更新移到 commit 成功之后** |
+| **C2** | 只读路径吞错 | **已修（方案降级）** | 8 处吞错点改为记录 `Store::last_error()`；`taodb_stats` 新增 `last_error` 字段；`TAODB_STRICT_ERRORS=1` 可打到 stderr |
+
+### 为什么 C2 不按原方案（返回 `Result`）实现
+
+审计时建议"把只读路径全部改为 `Result`"。实施前实测统计调用面：
+
+| 方法 | 调用点 |
+|---|---|
+| `get_by_id` | 29 |
+| `time_range` | 1 |
+| `window_memories` | 1 |
+| `get_ids_by_senses` | 2 |
+| `superseded_map` | 4 |
+| `superseded_by` | 5 |
+| **合计** | **约 40 处（含约 30 处测试）** |
+
+改用 `last_error` 槽 —— **同样达到"错误可见"的目标，且零破坏**。
+这是一次**主动降级**，已在此明确标注；若后续需要强类型错误传播，可作为 v2.0 的独立重构。
+
+### 一个副产品（值得记下来）
+
+MCP 冒烟时暴露：验证脚本起初假设**所有** tool 响应都是 JSON，结果在
+"删除不存在的记忆"这步崩了 —— 因为 `err()` 返回的是**纯文本 + `isError:true`**。
+
+这不是缺陷（符合 MCP 规范），但意味着：
+**客户端必须同时处理两种响应结构**。`taodb_recall` 等成功响应是 JSON，
+`memory not found` 之类错误是文本。任何"先 json.loads 再看 isError"的写法都会炸。
+
+### 验收
+
+| 门禁 | 结果 |
+|---|---|
+| `cargo test` | 174 → **182 passed** |
+| 新增 | `tests/error_visibility.rs`(6) · `tests/mcp_surface.rs` +2 |
+| fmt / clippy(`-D warnings`) | clean |
+| 真实语料门禁 | **7/7 PASS** |
+| MCP 冒烟 | `forget` 三分支正确；健康库 `stats.last_error = null` |
+
+### C2 的验证局限（诚实标注）
+
+**真实 IO 错误路径未能在测试中构造**（需要损坏的 redb 存储层）。
+`tests/error_visibility.rs` 锁定的是**契约与机制**（签名语义、健康库不污染错误槽、
+只读路径返回空而不 panic），不是"错误真的被记录下来了"。
+若要覆盖后者，需要一个能注入 IO 失败的存储抽象层 —— 那属于 v2.0 的可测试性改造。

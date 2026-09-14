@@ -774,7 +774,7 @@ fn e04_sense_index_leftover_after_forget() {
     store.put(&m).unwrap();
     store.update_sense_index(&m).unwrap();
 
-    assert!(store.forget(&id));
+    assert!(store.forget(&id).expect("forget 不应失败"));
 
     // 直接查 sense_index 看死 ID 是否还在
     let ids_in_index = store.get_ids_by_senses(&["凉".into()], 100);

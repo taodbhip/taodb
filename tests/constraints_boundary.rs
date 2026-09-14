@@ -149,6 +149,6 @@ fn r6_forget_cleans_invalidation_index() {
     s.record_supersession(&oid, &sid).unwrap();
     assert!(s.superseded_by(&oid).is_some());
 
-    assert!(s.forget(&sid));
+    assert!(s.forget(&sid).expect("forget 不应失败"));
     assert!(s.superseded_by(&oid).is_none(), "删除 supersession 后索引必须清理");
 }

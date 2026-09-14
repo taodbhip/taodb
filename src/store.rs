@@ -25,6 +25,11 @@ const TABLE_SUPERSESSION: TableDefinition<&[u8], &[u8]> = TableDefinition::new("
 pub struct Store {
     db: Database,
     cache: RwLock<Vec<Memory>>,
+    /// 最近一次被吞掉的存储层错误（v1.4）。
+    ///
+    /// 只读路径历史上用 `Err(_) => return vec![]` 静默吞错 ——
+    /// **库损坏与"没有数据"长得一模一样**。这里把错误留下来，由 `taodb_stats` 暴露。
+    last_error: RwLock<Option<String>>,
     /// 会话内的召回增强（v1.4）—— **不写入 `potential_energy`**。
     ///
     /// v1.3 及更早把 boost 直接加到 `Memory::potential_energy` 上，导致两个问题：
@@ -79,6 +84,7 @@ impl Store {
             db,
             cache: RwLock::new(Vec::new()),
             recall_boost: RwLock::new(std::collections::HashMap::new()),
+            last_error: RwLock::new(None),
         };
         store.load_all()?;
         Ok(store)
@@ -140,37 +146,72 @@ impl Store {
     }
 
     pub fn get_by_id(&self, id: &str) -> Option<Memory> {
-        let txn = self.db.begin_read().ok()?;
-        let table = txn.open_table(TABLE_MEMORIES).ok()?;
-        let val = table.get(id.as_bytes()).ok()??;
-        let data = crate::crc::decode_tolerant(val.value());
-        bincode::deserialize(&data).ok()
+        let txn = match self.db.begin_read() {
+            Ok(t) => t,
+            Err(e) => {
+                self.record_error("get_by_id/begin_read", e);
+                return None;
+            }
+        };
+        let table = match txn.open_table(TABLE_MEMORIES) {
+            Ok(t) => t,
+            Err(e) => {
+                self.record_error("get_by_id/open_table", e);
+                return None;
+            }
+        };
+        match table.get(id.as_bytes()) {
+            Ok(Some(val)) => {
+                let data = crate::crc::decode_tolerant(val.value());
+                match bincode::deserialize(&data) {
+                    Ok(m) => Some(m),
+                    Err(e) => {
+                        self.record_error("get_by_id/deserialize", e);
+                        None
+                    }
+                }
+            }
+            Ok(None) => None,
+            Err(e) => {
+                self.record_error("get_by_id/get", e);
+                None
+            }
+        }
     }
 
     /// 按时间范围查询记忆 ID（O(log n + k)）
     pub fn time_range(&self, from_ns: i64, to_ns: i64, limit: usize) -> Vec<String> {
         let txn = match self.db.begin_read() {
             Ok(t) => t,
-            Err(_) => return vec![],
+            Err(e) => {
+                self.record_error("time_range/begin_read", e);
+                return vec![];
+            }
         };
         let table = match txn.open_table(TABLE_TIMELINE) {
             Ok(t) => t,
-            Err(_) => return vec![],
+            Err(e) => {
+                self.record_error("time_range/open_table", e);
+                return vec![];
+            }
         };
         let start = timeline_start(from_ns);
         let end = timeline_end(to_ns);
         let mut ids = Vec::new();
-        if let Ok(range) = table.range(start.as_slice()..end.as_slice()) {
-            for item in range {
-                if ids.len() >= limit {
-                    break;
-                }
-                if let Ok((_, val)) = item
-                    && let Ok(s) = std::str::from_utf8(val.value())
-                {
-                    ids.push(s.to_string());
+        match table.range(start.as_slice()..end.as_slice()) {
+            Ok(range) => {
+                for item in range {
+                    if ids.len() >= limit {
+                        break;
+                    }
+                    if let Ok((_, val)) = item
+                        && let Ok(s) = std::str::from_utf8(val.value())
+                    {
+                        ids.push(s.to_string());
+                    }
                 }
             }
+            Err(e) => self.record_error("time_range/range", e),
         }
         ids
     }
@@ -249,11 +290,17 @@ impl Store {
         // 按时间范围扫描
         let txn = match self.db.begin_read() {
             Ok(t) => t,
-            Err(_) => return result,
+            Err(e) => {
+                self.record_error("window_memories/begin_read", e);
+                return result;
+            }
         };
         let table = match txn.open_table(TABLE_TIMELINE) {
             Ok(t) => t,
-            Err(_) => return result,
+            Err(e) => {
+                self.record_error("window_memories/open_table", e);
+                return result;
+            }
         };
 
         // 从种子的时间范围扫描
@@ -300,11 +347,17 @@ impl Store {
     pub fn get_ids_by_senses(&self, impressions: &[String], limit: usize) -> Vec<String> {
         let txn = match self.db.begin_read() {
             Ok(t) => t,
-            Err(_) => return vec![],
+            Err(e) => {
+                self.record_error("get_ids_by_senses/begin_read", e);
+                return vec![];
+            }
         };
         let table = match txn.open_table(TABLE_SENSE_INDEX) {
             Ok(t) => t,
-            Err(_) => return vec![],
+            Err(e) => {
+                self.record_error("get_ids_by_senses/open_table", e);
+                return vec![];
+            }
         };
         let mut seen = HashSet::new();
         let mut results = Vec::new();
@@ -416,6 +469,31 @@ impl Store {
 
     pub fn count(&self) -> usize {
         self.cache.read().len()
+    }
+
+    /// 记录一次被吞掉的存储层错误（覆盖式，只保留最近一次）。
+    ///
+    /// 设 `TAODB_STRICT_ERRORS=1` 可同时打印到 stderr，便于排查。
+    fn record_error(&self, ctx: &str, e: impl std::fmt::Display) {
+        let msg = format!("{ctx}: {e}");
+        if std::env::var("TAODB_STRICT_ERRORS").is_ok() {
+            eprintln!("[taodb][store-error] {msg}");
+        }
+        *self.last_error.write() = Some(msg);
+    }
+
+    /// 最近一次被吞掉的存储层错误（v1.4）。`None` = 打开以来未发生。
+    ///
+    /// 只读路径（`get_by_id` / `time_range` / `window_memories` /
+    /// `get_ids_by_senses` / `superseded_map` / `superseded_by`）失败时返回空结果，
+    /// 但会把原因记在这里 —— 由 `taodb_stats.last_error` 暴露给调用方。
+    pub fn last_error(&self) -> Option<String> {
+        self.last_error.read().clone()
+    }
+
+    /// 清除错误记录。
+    pub fn clear_last_error(&self) {
+        *self.last_error.write() = None;
     }
 
     /// 容器分布统计（LLM schema 感知）
@@ -672,11 +750,17 @@ impl Store {
         let mut map = std::collections::HashMap::new();
         let txn = match self.db.begin_read() {
             Ok(t) => t,
-            Err(_) => return map,
+            Err(e) => {
+                self.record_error("superseded_map/begin_read", e);
+                return map;
+            }
         };
         let table = match txn.open_table(TABLE_SUPERSESSION) {
             Ok(t) => t,
-            Err(_) => return map,
+            Err(e) => {
+                self.record_error("superseded_map/open_table", e);
+                return map;
+            }
         };
         if let Ok(iter) = table.iter() {
             for item in iter.flatten() {
@@ -701,10 +785,28 @@ impl Store {
 
     /// 若该记忆已被取代，返回取代它的 supersession id（v1.2）
     pub fn superseded_by(&self, memory_id: &str) -> Option<String> {
-        let txn = self.db.begin_read().ok()?;
-        let table = txn.open_table(TABLE_SUPERSESSION).ok()?;
-        let v = table.get(memory_id.as_bytes()).ok()??;
-        std::str::from_utf8(v.value()).ok().map(|s| s.to_string())
+        let txn = match self.db.begin_read() {
+            Ok(t) => t,
+            Err(e) => {
+                self.record_error("superseded_by/begin_read", e);
+                return None;
+            }
+        };
+        let table = match txn.open_table(TABLE_SUPERSESSION) {
+            Ok(t) => t,
+            Err(e) => {
+                self.record_error("superseded_by/open_table", e);
+                return None;
+            }
+        };
+        match table.get(memory_id.as_bytes()) {
+            Ok(Some(v)) => std::str::from_utf8(v.value()).ok().map(|s| s.to_string()),
+            Ok(None) => None,
+            Err(e) => {
+                self.record_error("superseded_by/get", e);
+                None
+            }
+        }
     }
 
     /// 从 containers 推导叙事时间
@@ -721,70 +823,66 @@ impl Store {
         None
     }
 
-    /// 删除一条记忆（从 cache 和 MEMORIES 表移除；timeline 索引接受少量残留）
-    pub fn forget(&self, memory_id: &str) -> bool {
-        let txn = match self.db.begin_write() {
-            Ok(t) => t,
-            Err(_) => return false,
-        };
+    /// 删除一条记忆（从 cache 和 MEMORIES 表移除；timeline 索引接受少量残留）。
+    ///
+    /// v1.4（C3）：签名由 `bool` 改为 `Result<bool>`。此前用 `let _ = txn.commit()`
+    /// 吞掉提交错误 —— 会在**磁盘未删**的情况下返回 `true`（"删掉了"），
+    /// 重启后记忆复活。sense_index / supersession 的清理失败同样改为传播。
+    ///
+    /// `Ok(true)` = 确实删除了一条；`Ok(false)` = 该 id 不存在。
+    /// `Err(_)` = 写入失败，**未被删除**。
+    pub fn forget(&self, memory_id: &str) -> Result<bool> {
+        let txn = self.db.begin_write()?;
         let found = {
-            let mut table = match txn.open_table(TABLE_MEMORIES) {
-                Ok(t) => t,
-                Err(_) => return false,
-            };
-            matches!(table.remove(memory_id.as_bytes()), Ok(Some(_)))
+            let mut table = txn.open_table(TABLE_MEMORIES)?;
+            table.remove(memory_id.as_bytes())?.is_some()
         };
         if found {
-            // Clean sense_index: remove this memory ID from all impression lists
+            // 清理 sense_index：把该 ID 从所有 impression 列表里摘掉
             {
-                let mut sense_table = match txn.open_table(TABLE_SENSE_INDEX) {
-                    Ok(t) => t,
-                    Err(_) => return found,
-                };
-                // Iterate all sense entries and prune the deleted ID
+                let mut sense_table = txn.open_table(TABLE_SENSE_INDEX)?;
                 let mut to_update: Vec<(String, Vec<String>)> = Vec::new();
-                if let Ok(iter) = sense_table.iter() {
-                    for item in iter {
-                        if let Ok((key, val)) = item
-                            && let Ok(impression) = std::str::from_utf8(key.value())
-                            && let Ok(mut ids) = bincode::deserialize::<Vec<String>>(val.value())
-                        {
-                            let before = ids.len();
-                            ids.retain(|id| id != memory_id);
-                            if ids.len() != before {
-                                to_update.push((impression.to_string(), ids));
-                            }
+                for item in sense_table.iter()? {
+                    let (key, val) = item?;
+                    if let Ok(impression) = std::str::from_utf8(key.value())
+                        && let Ok(mut ids) = bincode::deserialize::<Vec<String>>(val.value())
+                    {
+                        let before = ids.len();
+                        ids.retain(|id| id != memory_id);
+                        if ids.len() != before {
+                            to_update.push((impression.to_string(), ids));
                         }
                     }
                 }
                 for (impression, ids) in to_update {
-                    if let Ok(encoded) = bincode::serialize(&ids) {
-                        let _ = sense_table.insert(impression.as_bytes(), encoded.as_slice());
-                    }
+                    let encoded = bincode::serialize(&ids)?;
+                    sense_table.insert(impression.as_bytes(), encoded.as_slice())?;
                 }
             }
-            // v1.2: 清理失效索引中指向/来自该记忆的条目
-            if let Ok(mut st) = txn.open_table(TABLE_SUPERSESSION) {
+            // 清理失效索引中指向 / 来自该记忆的条目
+            {
+                let mut st = txn.open_table(TABLE_SUPERSESSION)?;
                 let mut drop_keys: Vec<String> = Vec::new();
-                if let Ok(iter) = st.iter() {
-                    for item in iter.flatten() {
-                        let (k, v) = (item.0, item.1);
-                        let ks = std::str::from_utf8(k.value()).unwrap_or("");
-                        let vs = std::str::from_utf8(v.value()).unwrap_or("");
-                        if ks == memory_id || vs == memory_id {
-                            drop_keys.push(ks.to_string());
-                        }
+                for item in st.iter()? {
+                    let (k, v) = item?;
+                    let ks = std::str::from_utf8(k.value()).unwrap_or("");
+                    let vs = std::str::from_utf8(v.value()).unwrap_or("");
+                    if ks == memory_id || vs == memory_id {
+                        drop_keys.push(ks.to_string());
                     }
                 }
                 for k in drop_keys {
-                    let _ = st.remove(k.as_bytes());
+                    st.remove(k.as_bytes())?;
                 }
             }
+        }
+        txn.commit()?;
+        // commit 成功后才动内存 —— 避免"磁盘没写、内存已删"
+        if found {
             let mut cache = self.cache.write();
             cache.retain(|m| m.id.to_string() != memory_id);
         }
-        let _ = txn.commit();
-        found
+        Ok(found)
     }
 
     /// 按墙上时钟重算全部能量。

@@ -537,10 +537,13 @@ impl TaodbMcp {
                 let id = Self::s(&args, "memory_id");
                 if id.is_empty() {
                     err("memory_id is required")
-                } else if self.store.forget(id) {
-                    ok(json!({"ok":true,"deleted":id}))
                 } else {
-                    err(&format!("memory not found: {id}"))
+                    // v1.4（C3）：forget 返回 Result —— "写入失败"与"不存在"必须区分开
+                    match self.store.forget(id) {
+                        Ok(true) => ok(json!({"ok":true,"deleted":id})),
+                        Ok(false) => err(&format!("memory not found: {id}")),
+                        Err(e) => err(&format!("forget failed (memory NOT deleted): {e}")),
+                    }
                 }
             }
             "taodb_supersede" => {
@@ -686,6 +689,8 @@ impl TaodbMcp {
                         label("emotional_mark", &emotion_fill),
                     ],
                     "wallclock_timed_count": wallclock,
+                    // v1.4（C2）：只读路径失败时返回空结果，但原因留在这里 —— 若为 null 才表示"真的没有数据"
+                    "last_error": self.store.last_error(),
                     "hint": if !all.is_empty() && all.iter().filter(|m| !m.senses.is_empty()).count() == 0 {
                         "senses 填充率为 0：taodb_recall_sensory 会恒返回空。用 '感官:<词>' 容器或 senses 参数写入（v1.2 起容器会自动投影）。"
                     } else {

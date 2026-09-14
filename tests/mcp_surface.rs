@@ -85,6 +85,32 @@ fn r12_reindex_is_available_over_mcp() {
 }
 
 #[test]
+fn r13_stats_exposes_last_error() {
+    // C2 回归：只读路径失败返回空结果，但原因必须可见
+    let mcp = src("mcp.rs");
+    assert!(
+        mcp.contains("\"last_error\""),
+        "taodb_stats 必须暴露 last_error —— 否则'库损坏'与'没有数据'无法区分"
+    );
+    assert!(
+        mcp.contains("self.store.last_error()"),
+        "必须真正读 Store 的错误槽，而不是写死 null"
+    );
+}
+
+#[test]
+fn r13_forget_distinguishes_not_found_from_write_failure() {
+    // C3 回归：forget 现在返回 Result —— 三种结果必须分开
+    let mcp = src("mcp.rs");
+    assert!(mcp.contains("Ok(true) => ok"), "删除成功");
+    assert!(mcp.contains("Ok(false) => err"), "不存在");
+    assert!(
+        mcp.contains("memory NOT deleted"),
+        "写入失败必须与'不存在'区分开（v1.3 会静默返回成功）"
+    );
+}
+
+#[test]
 fn r12_open_failure_explains_the_lock() {
     // A1 缓解：多进程互斥时必须给出可操作提示，而不是裸 "Database already open"
     let mcp = src("mcp.rs");
