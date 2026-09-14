@@ -197,8 +197,10 @@ fn main() -> anyhow::Result<()> {
             println!("✓ 新增 senses 投影: {senses}");
             println!("✓ 新增 body_state.sensations 投影: {body}");
             println!("✓ 新增 emotion 投影: {emotion}");
-            let indexed = store.all().iter().filter(|m| !m.senses.is_empty()).count();
-            let emotional = store.all().iter().filter(|m| !m.emotion.is_empty()).count();
+            // v1.6: 此前连续调用两次 `store.all()`，每次都深拷贝整个库
+            let all = store.all();
+            let indexed = all.iter().filter(|m| !m.senses.is_empty()).count();
+            let emotional = all.iter().filter(|m| !m.emotion.is_empty()).count();
             println!("✓ senses 字段填充: {indexed}/{before}");
             println!("✓ emotion 字段填充: {emotional}/{before} （衰减强度来源）");
             println!("\n下一步：这些记忆现在可以被 taodb_recall_sensory 召回了；");

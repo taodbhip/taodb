@@ -43,14 +43,31 @@ pub fn decode_with_crc(raw: &[u8]) -> Result<Vec<u8>, CrcError> {
 }
 
 /// 解码并容忍 CRC 错误（用于读取旧数据）。
-/// CRC 失败时仍返回原始数据，但打印警告。
+///
+/// **本函数不报告校验失败。** CRC 失败时返回 `raw` 的**全部字节**
+/// （含末尾 4 字节校验尾，因此比成功路径多 4 字节）；bincode 反序列化会忽略
+/// 多余的尾字节，所以调用方通常察觉不到差异 —— 这是一个刻意的向后兼容取舍
+/// （老库无 CRC 尾，必须容忍）。
+///
+/// 需要感知损坏请用 [`decode_with_status`]。
 pub fn decode_tolerant(raw: &[u8]) -> Vec<u8> {
+    decode_with_status(raw).0
+}
+
+/// 解码并**返回 CRC 校验状态**。
+///
+/// 返回 `(解码后的字节, crc_ok)`：
+/// - `crc_ok == true`：校验通过，字节已剥掉末尾 4 字节校验尾
+/// - `crc_ok == false`：校验失败或数据不足 4 字节。为保证老库可读，仍返回
+///   **原始字节（含校验尾）**，由调用方决定如何处理
+///
+/// 对应 `SECURITY.md` §Design Notes 的承诺：
+/// *"mismatches return a corruption error rather than silently returning bad data"* ——
+/// 本函数让校验结果**可被感知**；是否据此拒绝返回，由上层策略决定。
+pub fn decode_with_status(raw: &[u8]) -> (Vec<u8>, bool) {
     match decode_with_crc(raw) {
-        Ok(data) => data,
-        Err(_) => {
-            // 可能是旧格式，返回全部数据
-            raw.to_vec()
-        }
+        Ok(data) => (data, true),
+        Err(_) => (raw.to_vec(), false),
     }
 }
 

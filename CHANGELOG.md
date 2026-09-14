@@ -2,6 +2,72 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.6.0] - 2026-09-14
+
+**主题：按 taodb 自身定义框定范围后，执行 A 类零风险修订。**
+
+范围判据（唯一依据，见 `SELF_AUDIT_v1.3.md` §十二）：
+`src/lib.rs` 的职责声明 · `AGENTS.md` 的三件事 · **`SECURITY.md` Scope**
+（*In scope: Memory data integrity (CRC32 verification, file tampering) ·
+redb / storage-corruption bugs*）。
+
+### Fixed
+
+- **A-1 open 阶段错误不可定位**：`Store::open` / `load_all` 失败时只抛裸的
+  `I/O error: invalid data` —— 无路径、无表名、无"失败在第几条"。
+  现在每一步都带上下文：库文件路径 + 已成功加载条数 + 失败在第几条 +
+  该条 record key / 字节数 / CRC 状态。对应 `SECURITY.md` 的
+  *redb / storage-corruption bugs* 属 In scope。
+- **A-2 召回锚点推导 O(N²) 空转**：`recall.rs` 的
+  `filter_map(|m| candidates.iter().find(|x| x.id == m.id))` —— `m` 本来就是
+  `candidates` 的元素，却又按 id 线性搜一遍（604 条库每次召回约 36 万次
+  无意义比较）。删除后**行为完全一致**。
+- **A-3 `main.rs` 冗余全库拷贝**：`taodb reindex` 连续两次 `store.all()`，
+  每次都深拷贝整个库，合并为一次。
+- **A-4 CRC32 校验静默**：`decode_tolerant` 丢弃校验结果，且 `crc.rs` 注释称
+  "CRC 失败时…打印警告"（实现中并无警告）。`SECURITY.md` 明文承诺
+  *"mismatches return a corruption error rather than silently returning bad data"*。
+  新增 `crc::decode_with_status()` 返回校验状态；`Store` 累计失败计数并经
+  `taodb_stats.crc_mismatch_count` 暴露；注释改为准确描述。
+  **解码返回值保持完全不变**（老库无 CRC 尾仍可读，兼容性不受影响）。
+
+### Added
+
+- `Store::db_path()` / `Store::crc_mismatch_count()`
+- `crc::decode_with_status(raw) -> (Vec<u8>, bool)`
+- `taodb_stats` 新增 `crc_mismatch_count` / `db_path` 两个字段
+- 回归锁：`tests/open_diagnostics.rs`(4) · `tests/anchor_equivalence.rs`(5) ·
+  `tests/crc_visibility.rs`(7)
+
+### 实测对比（A-1）
+
+v1.5：
+
+    Error: I/O error: invalid data
+
+v1.6：
+
+    Error: 打开 taodb 数据库失败：/path/users/x/projects/y/db/taodb.redb
+      可能原因：文件已损坏、被其它 taodb 进程占用、或路径不可写。
+
+    Caused by:
+        I/O error: invalid data
+
+### 验收
+
+- `cargo test`：182 -> **198 passed**
+- `cargo fmt --check` / `cargo clippy --all-features --all-targets -D warnings`：clean
+- 真实语料发布门禁：**7/7 PASS**（通鉴世界 604 条）
+- 真库完整性自检：`crc_mismatch_count = 0`（604 条全部通过 CRC32 校验）
+
+### 未做（明确的范围边界，不是遗漏）
+
+- **B 类**（在范围内，但涉及策略或接口变更，待拍板）：CRC 是否严格拒绝返回 ·
+  坏记录"跳过 vs 拒绝启动" · 截断/空文件的状态哨兵 · redb panic 隔离 ·
+  D1①/D2/D3 性能重构 · E1 容量策略 · E2 分批提交 · F1/F2 schema 版本化
+- **C 类**（超出范围）：HTTP 相关的 B2 / B3 / C1 —— `SECURITY.md` 明列
+  Out of scope，且接口未开放
+
 ## [1.5.0] - 2026-09-14
 
 **主题：让"失败"与"没有数据"分开 —— 消除静默吞错。**

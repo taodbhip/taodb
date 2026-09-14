@@ -699,10 +699,12 @@ pub fn derive_narrative_anchor_ex(store: &Store, containers: &[String]) -> (i64,
     let candidates: Vec<&Memory> = all.iter().filter(|m| m.anchors_narrative_time()).collect();
 
     if !containers.is_empty() {
+        // v1.6: 此前这里有一层 `filter_map(|m| candidates.iter().find(|x| x.id == m.id))` ——
+        // `m` 本来就是 `candidates` 的元素，却又按 id 在 `candidates` 里线性搜一遍，
+        // 是纯 O(N^2) 空转（604 条库每次召回空转 ~36 万次比较）。直接取时间即可。
         let matched = candidates
             .iter()
             .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
-            .filter_map(|m| candidates.iter().find(|x| x.id == m.id))
             .map(|m| m.time.absolute_ns)
             .max();
         if let Some(ns) = matched {

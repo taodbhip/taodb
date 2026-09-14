@@ -8,11 +8,12 @@
 //! 取: get_by_id(id) / recent(n) / time_range(from, to, limit)
 
 use crate::model::{Memory, potential_energy, potential_energy_narrative};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const TABLE_MEMORIES: TableDefinition<&[u8], &[u8]> = TableDefinition::new("memories");
 const TABLE_TIMELINE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("timeline");
@@ -38,6 +39,19 @@ pub struct Store {
     ///
     /// 现在 boost 是独立会话态，`pe` 永远是公式值（disk == cache）。
     recall_boost: RwLock<std::collections::HashMap<String, f32>>,
+    /// 数据库文件路径 —— 用于给 open / 加载失败的错误补上**定位信息**（v1.6）。
+    ///
+    /// 此前 `Store::open` 失败只抛出裸的 `I/O error: invalid data`，
+    /// 既不含文件路径，也不含"失败在第几条"。`SECURITY.md` 把
+    /// *redb / storage-corruption bugs* 列为 In scope，诊断信息是其一部分。
+    db_path: PathBuf,
+    /// CRC32 校验失败计数（v1.6）。
+    ///
+    /// `SECURITY.md` §Design Notes 承诺 *"mismatches return a corruption error
+    /// rather than silently returning bad data"*。为保持老库（无 CRC 尾）可读，
+    /// 解码仍是容忍式的，但**失败必须可见** —— 计数由
+    /// `taodb_stats.crc_mismatch_count` 暴露。
+    crc_mismatch_count: AtomicUsize,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -64,41 +78,90 @@ impl Store {
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
         let base = path.as_ref();
         if !base.exists() {
-            std::fs::create_dir_all(base)?;
+            std::fs::create_dir_all(base).with_context(|| format!("创建 taodb 数据目录失败：{}", base.display()))?;
         }
         let db_path = if base.is_dir() {
             base.join("taodb.redb")
         } else {
             base.to_path_buf()
         };
-        let db = Database::create(&db_path)?;
+        // v1.6: 每一步失败都带上库路径 —— 此前只有裸的 "I/O error: invalid data"
+        let db = Database::create(&db_path).with_context(|| {
+            format!(
+                "打开 taodb 数据库失败：{}\n  可能原因：文件已损坏、被其它 taodb 进程占用、或路径不可写。",
+                db_path.display()
+            )
+        })?;
         {
-            let txn = db.begin_write()?;
-            txn.open_table(TABLE_MEMORIES)?;
-            txn.open_table(TABLE_TIMELINE)?;
-            txn.open_table(TABLE_SENSE_INDEX)?;
-            txn.open_table(TABLE_SUPERSESSION)?; // v1.2: 不存在则创建，老库自动升级
-            txn.commit()?;
+            let txn = db
+                .begin_write()
+                .with_context(|| format!("开启写事务失败：{}", db_path.display()))?;
+            for table in ["memories", "timeline", "sense_index", "supersession"] {
+                let opened = match table {
+                    "memories" => txn.open_table(TABLE_MEMORIES).map(|_| ()),
+                    "timeline" => txn.open_table(TABLE_TIMELINE).map(|_| ()),
+                    "sense_index" => txn.open_table(TABLE_SENSE_INDEX).map(|_| ()),
+                    _ => txn.open_table(TABLE_SUPERSESSION).map(|_| ()),
+                };
+                opened.with_context(|| format!("打开表 {table} 失败（库可能已损坏）：{}", db_path.display()))?;
+            }
+            txn.commit()
+                .with_context(|| format!("初始化表结构失败：{}", db_path.display()))?;
         }
         let store = Self {
             db,
             cache: RwLock::new(Vec::new()),
             recall_boost: RwLock::new(std::collections::HashMap::new()),
             last_error: RwLock::new(None),
+            db_path,
+            crc_mismatch_count: AtomicUsize::new(0),
         };
         store.load_all()?;
         Ok(store)
     }
 
+    /// 载入全库到内存 cache。
+    ///
+    /// v1.6：失败时给出**可定位**的错误 —— 库路径、已成功加载条数、失败在第几条、
+    /// 该条记录的 key 与字节数、CRC 是否通过。此前只有一个裸的
+    /// `I/O error: invalid data`。
     fn load_all(&self) -> Result<()> {
-        let txn = self.db.begin_read()?;
-        let table = txn.open_table(TABLE_MEMORIES)?;
+        let path = self.db_path.display().to_string();
+        let txn = self
+            .db
+            .begin_read()
+            .with_context(|| format!("开启读事务失败：{path}"))?;
+        let table = txn
+            .open_table(TABLE_MEMORIES)
+            .with_context(|| format!("打开表 memories 失败（库可能已损坏）：{path}"))?;
         let mut cache = self.cache.write();
-        for item in table.iter()? {
-            let (_, val) = item?;
-            let raw = crate::crc::decode_tolerant(val.value());
-            let mem: Memory = bincode::deserialize(&raw)?;
+        let mut index = 0usize;
+        let mut mismatched = 0usize;
+        let iter = table
+            .iter()
+            .with_context(|| format!("扫描表 memories 失败（库可能已损坏）：{path}"))?;
+        for item in iter {
+            let (key, val) =
+                item.with_context(|| format!("读取第 {index} 条记录失败（已成功加载 {} 条）：{path}", cache.len()))?;
+            let (raw, crc_ok) = crate::crc::decode_with_status(val.value());
+            if !crc_ok {
+                mismatched += 1;
+            }
+            let mem: Memory = bincode::deserialize(&raw).with_context(|| {
+                format!(
+                    "第 {index} 条记录反序列化失败：{path}\n  record key = {}\n  字节数 = {}（CRC 校验{}）\n  已成功加载 {} 条",
+                    String::from_utf8_lossy(key.value()),
+                    raw.len(),
+                    if crc_ok { "通过" } else { "失败" },
+                    cache.len()
+                )
+            })?;
             cache.push(mem);
+            index += 1;
+        }
+        if mismatched > 0 {
+            self.crc_mismatch_count.store(mismatched, Ordering::Relaxed);
+            eprintln!("[taodb] 警告：{mismatched}/{index} 条记录的 CRC32 校验失败（{path}）。数据可能已损坏。");
         }
         eprintln!("loaded {} memories", cache.len());
         Ok(())
@@ -162,7 +225,14 @@ impl Store {
         };
         match table.get(id.as_bytes()) {
             Ok(Some(val)) => {
-                let data = crate::crc::decode_tolerant(val.value());
+                let (data, crc_ok) = crate::crc::decode_with_status(val.value());
+                if !crc_ok {
+                    self.crc_mismatch_count.fetch_add(1, Ordering::Relaxed);
+                    self.record_error(
+                        "get_by_id/crc",
+                        format!("记忆 {id} 的 CRC32 校验失败，返回的字节可能已损坏"),
+                    );
+                }
                 match bincode::deserialize(&data) {
                     Ok(m) => Some(m),
                     Err(e) => {
@@ -494,6 +564,19 @@ impl Store {
     /// 清除错误记录。
     pub fn clear_last_error(&self) {
         *self.last_error.write() = None;
+    }
+
+    /// 自打开以来累计的 CRC32 校验失败次数（v1.6）。
+    ///
+    /// 非零表示库内有记录未通过完整性校验 —— 由 `taodb_stats` 暴露。
+    /// `SECURITY.md` 承诺"不静默返回坏数据"，本计数是该承诺的可观测面。
+    pub fn crc_mismatch_count(&self) -> usize {
+        self.crc_mismatch_count.load(Ordering::Relaxed)
+    }
+
+    /// 数据库文件路径（v1.6，用于诊断信息）。
+    pub fn db_path(&self) -> &Path {
+        &self.db_path
     }
 
     /// 容器分布统计（LLM schema 感知）
