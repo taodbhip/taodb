@@ -61,13 +61,38 @@ pub fn decode_tolerant(raw: &[u8]) -> Vec<u8> {
 /// - `crc_ok == false`：校验失败或数据不足 4 字节。为保证老库可读，仍返回
 ///   **原始字节（含校验尾）**，由调用方决定如何处理
 ///
-/// 对应 `SECURITY.md` §Design Notes 的承诺：
-/// *"mismatches return a corruption error rather than silently returning bad data"* ——
-/// 本函数让校验结果**可被感知**；是否据此拒绝返回，由上层策略决定。
+/// 需要区分"无校验尾"与"校验不匹配"请用 [`decode_checked`]。
 pub fn decode_with_status(raw: &[u8]) -> (Vec<u8>, bool) {
+    let (bytes, status) = decode_checked(raw);
+    (bytes, status == CrcStatus::Verified)
+}
+
+/// 一条落盘记录的完整性状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrcStatus {
+    /// 校验通过 —— 字节完整。
+    Verified,
+    /// 记录短于 4 字节，**不可能含校验尾**（v1.0 之前的历史格式）。
+    /// 无法校验，但也不可能是"校验失败"，因此按兼容策略放行。
+    Legacy,
+    /// 含校验尾但**校验不匹配** —— 数据已损坏。
+    ///
+    /// `SECURITY.md` §Design Notes 承诺 *"mismatches return a corruption error
+    /// rather than silently returning bad data"*，因此存储层对 `Corrupted`
+    /// **不返回数据**（见 `Store` 的处置策略）。
+    Corrupted,
+}
+
+/// 解码并给出**三态**完整性判定。
+///
+/// - `raw.len() < 4` → [`CrcStatus::Legacy`]（无法容纳校验尾）
+/// - 校验通过 → [`CrcStatus::Verified`]（字节已剥尾）
+/// - 校验不匹配 → [`CrcStatus::Corrupted`]（字节未剥尾，供调用方按需处理）
+pub fn decode_checked(raw: &[u8]) -> (Vec<u8>, CrcStatus) {
     match decode_with_crc(raw) {
-        Ok(data) => (data, true),
-        Err(_) => (raw.to_vec(), false),
+        Ok(data) => (data, CrcStatus::Verified),
+        Err(_) if raw.len() < 4 => (raw.to_vec(), CrcStatus::Legacy),
+        Err(_) => (raw.to_vec(), CrcStatus::Corrupted),
     }
 }
 

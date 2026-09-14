@@ -60,6 +60,12 @@ pub struct Store {
     /// 604 条库实测单条落盘的容器探测耗时 **2.5ms**。
     /// 改为增量维护后为 O(distinct 容器数)，且与库内记忆数解耦。
     container_counts: RwLock<HashMap<String, usize>>,
+    /// 因损坏而未加载的记录数（v1.7 B-2）。
+    ///
+    /// 此前 `load_all` 在反序列化失败时用 `?` 上抛 —— **一条坏记录 = 全库打不开**。
+    /// 现在改为跳过并计数：库能打开，但**跳过必须可见**（stderr + `last_error` +
+    /// `taodb_stats.skipped_records`），否则就是换了一种静默。
+    skipped_records: AtomicUsize,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -124,6 +130,7 @@ impl Store {
             db_path,
             crc_mismatch_count: AtomicUsize::new(0),
             container_counts: RwLock::new(HashMap::new()),
+            skipped_records: AtomicUsize::new(0),
         };
         store.load_all()?;
         Ok(store)
@@ -146,31 +153,75 @@ impl Store {
         let mut cache = self.cache.write();
         let mut index = 0usize;
         let mut mismatched = 0usize;
+        let mut skipped = 0usize;
         let iter = table
             .iter()
             .with_context(|| format!("扫描表 memories 失败（库可能已损坏）：{path}"))?;
         for item in iter {
             let (key, val) =
                 item.with_context(|| format!("读取第 {index} 条记录失败（已成功加载 {} 条）：{path}", cache.len()))?;
-            let (raw, crc_ok) = crate::crc::decode_with_status(val.value());
-            if !crc_ok {
-                mismatched += 1;
+            let record = val.value();
+            let key_str = String::from_utf8_lossy(key.value()).to_string();
+            let (raw, status) = crate::crc::decode_checked(record);
+
+            match status {
+                crate::crc::CrcStatus::Corrupted => {
+                    // v1.7（B-1）：含校验尾但校验不匹配 ⇒ 数据损坏，**不加载**。
+                    // 兑现 SECURITY.md "不静默返回坏数据"的承诺。
+                    mismatched += 1;
+                    skipped += 1;
+                    eprintln!(
+                        "[taodb] 跳过损坏记录（CRC32 校验失败）：{path}\n  record key = {key_str}\n  字节数 = {}",
+                        record.len()
+                    );
+                    *self.last_error.write() = Some(format!(
+                        "load_all: 跳过 1 条 CRC32 校验失败的记录（record key = {key_str}）"
+                    ));
+                    index += 1;
+                    continue;
+                }
+                crate::crc::CrcStatus::Legacy => {
+                    // 短于 4 字节，不可能含校验尾 —— 无法校验，按兼容策略放行
+                }
+                crate::crc::CrcStatus::Verified => {}
             }
-            let mem: Memory = bincode::deserialize(&raw).with_context(|| {
-                format!(
-                    "第 {index} 条记录反序列化失败：{path}\n  record key = {}\n  字节数 = {}（CRC 校验{}）\n  已成功加载 {} 条",
-                    String::from_utf8_lossy(key.value()),
-                    raw.len(),
-                    if crc_ok { "通过" } else { "失败" },
-                    cache.len()
-                )
-            })?;
+
+            let mem: Memory = match bincode::deserialize(&raw) {
+                Ok(m) => m,
+                Err(e) => {
+                    // v1.7（B-2）：反序列化失败 ⇒ 跳过并计数，不再阻断全库
+                    skipped += 1;
+                    eprintln!(
+                        "[taodb] 跳过无法解析的记录：{path}\n  record key = {key_str}\n  字节数 = {}（CRC 校验{}）\n  原因：{e}",
+                        raw.len(),
+                        if status == crate::crc::CrcStatus::Verified {
+                            "通过"
+                        } else {
+                            "不适用"
+                        }
+                    );
+                    *self.last_error.write() = Some(format!(
+                        "load_all: 跳过 1 条无法反序列化的记录（record key = {key_str}）：{e}"
+                    ));
+                    index += 1;
+                    continue;
+                }
+            };
             cache.push(mem);
             index += 1;
         }
         if mismatched > 0 {
             self.crc_mismatch_count.store(mismatched, Ordering::Relaxed);
-            eprintln!("[taodb] 警告：{mismatched}/{index} 条记录的 CRC32 校验失败（{path}）。数据可能已损坏。");
+        }
+        if skipped > 0 {
+            self.skipped_records.store(skipped, Ordering::Relaxed);
+            eprintln!(
+                "[taodb] 警告：{skipped}/{index} 条记录因损坏被**跳过**（{path}），已加载 {} 条。\n        详情见 taodb_stats.skipped_records 与 last_error。",
+                cache.len()
+            );
+            if skipped * 2 > index {
+                eprintln!("[taodb] 提示：跳过比例超过一半 —— 若这是 v1.0 之前的旧库，可能整体缺少 CRC 校验尾。");
+            }
         }
         // v1.7(D2): 打开时一次性建立容器引用计数，之后由 put/forget 增量维护
         {
@@ -284,13 +335,15 @@ impl Store {
         };
         match table.get(id.as_bytes()) {
             Ok(Some(val)) => {
-                let (data, crc_ok) = crate::crc::decode_with_status(val.value());
-                if !crc_ok {
+                let (data, status) = crate::crc::decode_checked(val.value());
+                if status == crate::crc::CrcStatus::Corrupted {
+                    // v1.7（B-1）：校验不匹配 ⇒ **不返回数据**（兑现 SECURITY.md 承诺）
                     self.crc_mismatch_count.fetch_add(1, Ordering::Relaxed);
                     self.record_error(
                         "get_by_id/crc",
-                        format!("记忆 {id} 的 CRC32 校验失败，返回的字节可能已损坏"),
+                        format!("记忆 {id} 的 CRC32 校验失败，已按损坏处理（不返回数据）"),
                     );
+                    return None;
                 }
                 match bincode::deserialize(&data) {
                     Ok(m) => Some(m),
@@ -652,6 +705,41 @@ impl Store {
     /// 数据库文件路径（v1.6，用于诊断信息）。
     pub fn db_path(&self) -> &Path {
         &self.db_path
+    }
+
+    /// 自打开以来因损坏而**未加载**的记录数（v1.7 B-2）。
+    ///
+    /// 非零表示库内有记录被跳过 —— 由 `taodb_stats.skipped_records` 暴露。
+    /// 与 `crc_mismatch_count` 的关系：校验失败的记录必然被跳过，因此
+    /// `skipped_records >= crc_mismatch_count`；差额来自"校验通过但结构无法解析"
+    /// 的记录（例如字段布局不兼容）。
+    pub fn skipped_records(&self) -> usize {
+        self.skipped_records.load(Ordering::Relaxed)
+    }
+
+    /// **仅供测试**：直接向落盘表写入原始字节（绕过 CRC 包装）。
+    ///
+    /// 用于验证 B-1/B-2 的损坏处置策略 —— 否则无法构造"CRC 不匹配"或
+    /// "无法反序列化"的落盘记录（`put` 总会写入正确的校验尾）。
+    /// **生产代码不要调用。**
+    #[doc(hidden)]
+    pub fn put_raw_record_for_test(&self, id: &str, bytes: &[u8]) -> Result<()> {
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(TABLE_MEMORIES)?;
+            table.insert(id.as_bytes(), bytes)?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// **仅供测试**：读取指定 id 的落盘原始字节（含校验尾）。
+    #[doc(hidden)]
+    pub fn raw_record_for_test(&self, id: &str) -> Option<Vec<u8>> {
+        let txn = self.db.begin_read().ok()?;
+        let table = txn.open_table(TABLE_MEMORIES).ok()?;
+        let v = table.get(id.as_bytes()).ok()??;
+        Some(v.value().to_vec())
     }
 
     /// 容器分布统计（LLM schema 感知）

@@ -2,6 +2,76 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.8.0] - 2026-09-14
+
+**主题：B-1 / B-2 —— 损坏记录不再全库阻断，也不再静默返回。**
+
+### 定案的策略
+
+| 情形 | v1.7 及更早 | v1.8 |
+|---|---|---|
+| **CRC 校验不匹配** | 容忍返回（可能把损坏数据交给调用方） | **不返回**：`load_all` 跳过 · `get_by_id` 返回 `None` |
+| **无法反序列化** | `?` 上抛 → **一条坏记录 = 全库打不开** | **跳过并计数**（库仍能打开） |
+| 记录短于 4 字节 | 容忍 | 容忍（`Legacy` —— 不可能含校验尾，无法校验） |
+
+依据：`SECURITY.md` §Design Notes 明文承诺
+*"mismatches return a corruption error rather than silently returning bad data"*。
+v1.8 是**兑现该承诺**，而不是引入新策略。
+
+**为什么区分"短记录"与"校验不匹配"**：记录短于 4 字节时不可能容纳校验尾，
+强行判为损坏会误杀 v1.0 之前的历史数据。只有"含校验尾且校验失败"才算损坏。
+（已核实：`git log -S encode_with_crc` 显示 v1.0.0 起所有写入都带校验尾，
+真库 604 条 `crc_mismatch_count = 0`，因此该分支对现有数据是纯理论路径。）
+
+### Changed（行为变更）
+
+- 新增 `crc::CrcStatus::{Verified, Legacy, Corrupted}` 与 `crc::decode_checked`
+- `load_all`：`Corrupted` → 跳过 + 逐条 stderr 告警 + 汇总告警；
+  反序列化失败 → 跳过（不再 `?` 上抛）。两种情况都写 `last_error`
+- `get_by_id`：`Corrupted` → 返回 `None`（不再返回可能损坏的数据）
+- `Store::forget` …（无变化）
+
+### Added
+
+- `Store::skipped_records()`
+- `taodb_stats` 新增 `skipped_records`
+- `#[doc(hidden)] Store::put_raw_record_for_test` / `raw_record_for_test` ——
+  **唯一**能构造"CRC 不匹配 / 无法反序列化"落盘记录的手段
+  （`put` 总会写入正确的校验尾，否则无法为这两条策略写回归锁）
+- `tests/corruption_policy.rs`（7 条）
+- `examples/make_corrupt_db.rs` —— 构造含损坏记录的库，用于端到端验证
+
+### 端到端实测（同一个含 2 条损坏记录的库）
+
+| | v1.7 及更早 | v1.8 |
+|---|---|---|
+| MCP 进程 | **exit=1** | exit=0 |
+| 错误 | `Error: 第 1 条记录反序列化失败`（全库打不开） | — |
+| stderr | — | 逐条 `跳过损坏记录（CRC32 校验失败）…` + 汇总告警 |
+| `memory_count` | — | **3**（5 条中健康的 3 条） |
+| `skipped_records` | — | **2** |
+| `crc_mismatch_count` | — | **2** |
+
+### 真库回归（严格策略不得影响健康数据）
+
+| 指标 | 值 |
+|---|---|
+| `memory_count` | **604**（不变） |
+| `skipped_records` | **0** |
+| `crc_mismatch_count` | **0** |
+| stderr 跳过告警 | 无 |
+| 真实语料发布门禁 | **7/7 PASS** |
+
+### 验收
+
+- `cargo test`：205 → **212 passed**
+- fmt / clippy(`-D warnings`) clean
+
+### 仍待拍板
+
+B-3 截断/空文件的状态哨兵 · B-4 redb panic 隔离 · B-6 分页/驱逐 · B-8 schema 版本化 ·
+E2 reindex 分批提交
+
 ## [1.7.0] - 2026-09-14
 
 **主题：B 类技术项 —— 用测量代替猜测，消除重复的全库扫描。**

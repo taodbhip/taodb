@@ -723,6 +723,27 @@ db_path            = .../tongjian/db/taodb.redb
 > 以下各项**都在 taodb 定义范围内**（J3/J4），但都涉及**数据语义或兼容性策略**，
 > 不是"改法问题"而是"取舍问题"，因此不动手。
 
+### 已决（2026-09-14，v1.8.0）
+
+| 项 | 定案 | 理由 |
+|---|---|---|
+| **B-1** | **选 B（严格）** —— CRC 校验不匹配 → `load_all` 跳过、`get_by_id` 返回 `None`。**不选 C**（拒绝启动），因为一条坏不该让其余记录不可读 | `SECURITY.md` §Design Notes 明文承诺 *"mismatches return a corruption error rather than silently returning bad data"* —— 严格是**兑现承诺**，容忍是偏离 |
+| **B-2** | **选 B（跳过 + 计数可见）** | 现状"一条坏 → 全库打不开"会把完好的记录一起锁死；跳过必须可见（stderr + `last_error` + `stats.skipped_records`），否则就是换一种静默 |
+
+**实现要点**：区分 `CrcStatus::{Verified, Legacy, Corrupted}` 三态 ——
+短于 4 字节的记录**不可能含校验尾**（`Legacy`），判为损坏会误杀 v1.0 之前的历史数据；
+只有"含校验尾且校验失败"才算 `Corrupted`。
+
+**已核实该分支对现有数据是纯理论路径**：`git log -S encode_with_crc` 显示 v1.0.0 起
+所有写入都带校验尾；真库 604 条 `crc_mismatch_count = 0`。
+
+**端到端实测（同一含 2 条损坏记录的库）**：v1.7 及更早 → MCP **exit=1**（全库打不开）；
+v1.8 → exit=0，`memory_count=3` / `skipped_records=2` / `crc_mismatch_count=2`，stderr 逐条告警。
+
+**真库回归**：604 条 · `skipped_records=0` · `crc_mismatch_count=0` · 门禁 7/7 —— 零影响。
+
+### 待拍板（B 类其余）
+
 ### B-1 · CRC 校验失败时是否拒绝返回数据
 
 | 选项 | 行为 | 代价 | 回滚 |

@@ -694,6 +694,8 @@ impl TaodbMcp {
                     // v1.6（A-4）：CRC32 校验失败计数。SECURITY.md 承诺"不静默返回坏数据"，
                     // 本字段是该承诺的可观测面：0 表示库内所有记录完整性校验通过。
                     "crc_mismatch_count": self.store.crc_mismatch_count(),
+                    // v1.7（B-2）：因损坏而未加载的记录数。非零即表示库能打开但有数据被跳过。
+                    "skipped_records": self.store.skipped_records(),
                     "db_path": self.store.db_path().display().to_string(),
                     // v1.7（E1）：容量可见性 —— load_all 无上限，至少让规模可见。
                     // 下界估算（bincode 长度外推，不含结构开销与索引）。
