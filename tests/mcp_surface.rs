@@ -85,6 +85,24 @@ fn r12_reindex_is_available_over_mcp() {
 }
 
 #[test]
+fn r14_stats_exposes_capacity_and_container_index() {
+    // D2 / E1 回归：容器索引与容量估算必须可观测
+    let mcp = src("mcp.rs");
+    assert!(
+        mcp.contains("distinct_container_count"),
+        "taodb_stats 必须暴露 distinct_container_count（D2 索引的观测面）"
+    );
+    assert!(
+        mcp.contains("memory_bytes_estimate"),
+        "taodb_stats 必须暴露 memory_bytes_estimate（E1 容量可见性）"
+    );
+    assert!(
+        mcp.contains("self.store.memory_bytes_estimate()"),
+        "必须真正计算，而不是写死 0"
+    );
+}
+
+#[test]
 fn r13_stats_exposes_last_error() {
     // C2 回归：只读路径失败返回空结果，但原因必须可见
     let mcp = src("mcp.rs");

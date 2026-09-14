@@ -2,6 +2,60 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.7.0] - 2026-09-14
+
+**主题：B 类技术项 —— 用测量代替猜测，消除重复的全库扫描。**
+
+范围判据不变（`SELF_AUDIT_v1.3.md` §十二）。B 类里**纯内部实现变更、对外语义不变**
+的部分本轮执行；涉及**数据安全策略**的部分（CRC 严格模式、坏记录处置、状态哨兵、
+panic 隔离、schema 版本化）**仍待拍板**，不动。
+
+### Performance
+
+- **D2 容器索引**：`matching_containers` 此前每次调用都遍历全库重建容器集合。
+  写路径每个容器要调它 2 次（`normalize_container_for_write` + `sibling_containers`），
+  一条 9 容器的记忆 = **18 次全库扫描**。改为增量维护
+  `HashMap<container, refcount>`（`load_all` 一次性建立，`put`/`forget` 增量维护，
+  覆盖写入先减旧引用）。
+  实测（604 条库）：`resolve_containers` **141 -> 81µs**；
+  写路径 9 容器探测 **2514 -> 1180µs（2.1x）**。
+- **D1① `with_cache`**：新增零拷贝访问接口。recall 路径的 5 处从
+  "`all()` 深拷贝全库再过滤"改为"读锁内过滤、只 clone 命中项"。
+  实测：**recall 564 -> 152µs（3.7x）· p99 1696 -> 293µs（5.8x）**；
+  **anchor 191 -> 11µs（17x）**。
+
+### Added
+
+- `Store::with_cache` / `Store::distinct_container_count` / `Store::memory_bytes_estimate`
+- `taodb_stats` 新增 `memory_bytes_estimate`（E1 容量可见性）与 `distinct_container_count`
+- `examples/bench_hot_paths.rs` —— 热路径基准工具（p50/p99/mean），
+  使后续任何性能改动都能被量化，而非凭感觉声称"更快"
+- 回归锁 `tests/container_index.rs`（6 条）。核心手法：
+  **把索引结果与一个就地暴力扫描的参照实现逐项比对** ——
+  增量索引最容易错在引用计数增删不同步（覆盖写入 / 删除 / 共享容器）。
+
+### 经测量后判定不做（记录理由，不是遗漏）
+
+- **D3 `get_cached` 的 O(N)**：实测 20 次线性查找仅 **9µs**（604 条库）——
+  收益可忽略，改造索引不划算。
+- **D4 `all()` 的其余调用点**：`taodb_stats` 与 `main.rs` 均为低频人工操作。
+- **E2 `reindex` 分批提交**：低频维护操作 + 涉及事务边界与 v1.4 的锁顺序契约 →
+  归入待拍板，不在"技术项"内擅自动。
+
+### 验收
+
+| 门禁 | 结果 |
+|---|---|
+| `cargo test` | 198 -> **205 passed** |
+| fmt / clippy(`-D warnings`) | clean |
+| 真实语料发布门禁 | **7/7 PASS**（604 条） |
+| 真库观测 | 604 条 · `memory_bytes_estimate` 528 KB（下界）· **983 个 distinct 容器** · `crc_mismatch_count` 0 |
+
+### 仍待拍板（B 类策略项）
+
+B-1 CRC 失败是否拒绝返回 · B-2 坏记录"跳过 vs 拒绝启动" · B-3 截断/空文件的状态哨兵 ·
+B-4 redb panic 隔离 · B-6 分页/驱逐 · B-8 schema 版本化
+
 ## [1.6.0] - 2026-09-14
 
 **主题：按 taodb 自身定义框定范围后，执行 A 类零风险修订。**

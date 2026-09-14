@@ -695,6 +695,10 @@ impl TaodbMcp {
                     // 本字段是该承诺的可观测面：0 表示库内所有记录完整性校验通过。
                     "crc_mismatch_count": self.store.crc_mismatch_count(),
                     "db_path": self.store.db_path().display().to_string(),
+                    // v1.7（E1）：容量可见性 —— load_all 无上限，至少让规模可见。
+                    // 下界估算（bincode 长度外推，不含结构开销与索引）。
+                    "memory_bytes_estimate": self.store.memory_bytes_estimate(),
+                    "distinct_container_count": self.store.distinct_container_count(),
                     "hint": if !all.is_empty() && all.iter().filter(|m| !m.senses.is_empty()).count() == 0 {
                         "senses 填充率为 0：taodb_recall_sensory 会恒返回空。用 '感官:<词>' 容器或 senses 参数写入（v1.2 起容器会自动投影）。"
                     } else {

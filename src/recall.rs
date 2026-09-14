@@ -41,11 +41,14 @@ pub fn recall_constraints(store: &Store, req: &ConstraintRecallRequest) -> Vec<M
 }
 
 pub fn recall_constraints_with_meta(store: &Store, req: &ConstraintRecallRequest) -> ConstraintRecallResult {
-    let mut result: Vec<Memory> = store
-        .all()
-        .into_iter()
-        .filter(|m| m.is_constraint() && !m.is_supersession() && m.energy_floor >= req.min_floor)
-        .collect();
+    // v1.7(D1①): 在 cache 读锁内过滤，不再先深拷贝全库
+    let mut result: Vec<Memory> = store.with_cache(|cache| {
+        cache
+            .iter()
+            .filter(|m| m.is_constraint() && !m.is_supersession() && m.energy_floor >= req.min_floor)
+            .cloned()
+            .collect()
+    });
     let total = result.len();
     result.sort_by(|a, b| {
         b.energy_floor
@@ -283,11 +286,13 @@ pub fn recall_multidimensional_ordered(
 
     // ── 地: 空间 containers 重叠 ──
     if dim("地") && !context_containers.is_empty() {
-        let mut spatial: Vec<Memory> = store
-            .all()
-            .into_iter()
-            .filter(|m| m.space.containers.iter().any(|c| context_containers.contains(c)))
-            .collect();
+        let mut spatial: Vec<Memory> = store.with_cache(|cache| {
+            cache
+                .iter()
+                .filter(|m| m.space.containers.iter().any(|c| context_containers.contains(c)))
+                .cloned()
+                .collect()
+        });
         recall_paths.push(format!("地: container_overlap → {} hits", spatial.len()));
         for m in spatial.drain(..) {
             if !seen.contains(&m.id.to_string()) {
@@ -317,14 +322,16 @@ pub fn recall_multidimensional_ordered(
             .map(|s| s.as_str())
             .collect();
         if !pov_tags.is_empty() {
-            let mut body_memories: Vec<Memory> = store
-                .all()
-                .into_iter()
-                .filter(|m| {
-                    m.space.containers.iter().any(|c| pov_tags.contains(&c.as_str()))
-                        && (!m.bodies.is_empty() || !m.emotion.is_empty())
-                })
-                .collect();
+            let mut body_memories: Vec<Memory> = store.with_cache(|cache| {
+                cache
+                    .iter()
+                    .filter(|m| {
+                        m.space.containers.iter().any(|c| pov_tags.contains(&c.as_str()))
+                            && (!m.bodies.is_empty() || !m.emotion.is_empty())
+                    })
+                    .cloned()
+                    .collect()
+            });
             recall_paths.push(format!(
                 "人: pov_tags={:?}, has_body/emotion → {} hits",
                 pov_tags,
@@ -347,17 +354,19 @@ pub fn recall_multidimensional_ordered(
             .map(|s| s.as_str())
             .collect();
         if !object_tags.is_empty() {
-            let mut object_memories: Vec<Memory> = store
-                .all()
-                .into_iter()
-                .filter(|m| {
-                    m.events.iter().any(|ev| {
-                        ev.with
-                            .as_ref()
-                            .is_some_and(|w| object_tags.iter().any(|t| t.contains(w.as_str()) || w.contains(t)))
-                    }) || m.space.containers.iter().any(|c| object_tags.contains(&c.as_str()))
-                })
-                .collect();
+            let mut object_memories: Vec<Memory> = store.with_cache(|cache| {
+                cache
+                    .iter()
+                    .filter(|m| {
+                        m.events.iter().any(|ev| {
+                            ev.with
+                                .as_ref()
+                                .is_some_and(|w| object_tags.iter().any(|t| t.contains(w.as_str()) || w.contains(t)))
+                        }) || m.space.containers.iter().any(|c| object_tags.contains(&c.as_str()))
+                    })
+                    .cloned()
+                    .collect()
+            });
             recall_paths.push(format!(
                 "物: object_tags={:?} → {} hits",
                 object_tags,
@@ -695,31 +704,31 @@ impl AnchorSource {
 /// 2. 无匹配 → 全部叙事记忆中最晚者
 /// 3. 库内没有叙事记忆 → 墙上时钟，并标记 [`AnchorSource::WallClockFallback`]
 pub fn derive_narrative_anchor_ex(store: &Store, containers: &[String]) -> (i64, AnchorSource) {
-    let all = store.all();
-    let candidates: Vec<&Memory> = all.iter().filter(|m| m.anchors_narrative_time()).collect();
+    // v1.7(D1①): 整个扫描放进 cache 读锁内完成，不再 `all()` 深拷贝全库。
+    // （v1.6 已删除此处一层 O(N^2) 空转查找，见 `anchor_equivalence.rs` 的回归锁。）
+    store.with_cache(|cache| {
+        let candidates: Vec<&Memory> = cache.iter().filter(|m| m.anchors_narrative_time()).collect();
 
-    if !containers.is_empty() {
-        // v1.6: 此前这里有一层 `filter_map(|m| candidates.iter().find(|x| x.id == m.id))` ——
-        // `m` 本来就是 `candidates` 的元素，却又按 id 在 `candidates` 里线性搜一遍，
-        // 是纯 O(N^2) 空转（604 条库每次召回空转 ~36 万次比较）。直接取时间即可。
-        let matched = candidates
-            .iter()
-            .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
-            .map(|m| m.time.absolute_ns)
-            .max();
-        if let Some(ns) = matched {
-            return (ns, AnchorSource::ContainerMatch);
+        if !containers.is_empty() {
+            let matched = candidates
+                .iter()
+                .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
+                .map(|m| m.time.absolute_ns)
+                .max();
+            if let Some(ns) = matched {
+                return (ns, AnchorSource::ContainerMatch);
+            }
         }
-    }
 
-    if let Some(ns) = candidates.iter().map(|m| m.time.absolute_ns).max() {
-        return (ns, AnchorSource::NarrativeGlobal);
-    }
+        if let Some(ns) = candidates.iter().map(|m| m.time.absolute_ns).max() {
+            return (ns, AnchorSource::NarrativeGlobal);
+        }
 
-    (
-        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
-        AnchorSource::WallClockFallback,
-    )
+        (
+            chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
+            AnchorSource::WallClockFallback,
+        )
+    })
 }
 
 /// 兼容包装：只要锚点值。

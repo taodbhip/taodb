@@ -11,7 +11,7 @@ use crate::model::{Memory, potential_energy, potential_energy_narrative};
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -52,6 +52,14 @@ pub struct Store {
     /// 解码仍是容忍式的，但**失败必须可见** —— 计数由
     /// `taodb_stats.crc_mismatch_count` 暴露。
     crc_mismatch_count: AtomicUsize,
+    /// 容器引用计数（v1.7 D2）—— key = 容器名，value = 引用它的记忆条数。
+    ///
+    /// `matching_containers` 此前**每次调用都遍历全库**重建容器集合：
+    /// 写路径每条记忆的每个容器要调 2 次（`normalize_container_for_write` +
+    /// `sibling_containers`），一条 9 容器的记忆 = **18 次全库扫描**。
+    /// 604 条库实测单条落盘的容器探测耗时 **2.5ms**。
+    /// 改为增量维护后为 O(distinct 容器数)，且与库内记忆数解耦。
+    container_counts: RwLock<HashMap<String, usize>>,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -115,6 +123,7 @@ impl Store {
             last_error: RwLock::new(None),
             db_path,
             crc_mismatch_count: AtomicUsize::new(0),
+            container_counts: RwLock::new(HashMap::new()),
         };
         store.load_all()?;
         Ok(store)
@@ -163,6 +172,16 @@ impl Store {
             self.crc_mismatch_count.store(mismatched, Ordering::Relaxed);
             eprintln!("[taodb] 警告：{mismatched}/{index} 条记录的 CRC32 校验失败（{path}）。数据可能已损坏。");
         }
+        // v1.7(D2): 打开时一次性建立容器引用计数，之后由 put/forget 增量维护
+        {
+            let mut cc = self.container_counts.write();
+            cc.clear();
+            for mem in cache.iter() {
+                for c in &mem.space.containers {
+                    *cc.entry(c.clone()).or_insert(0) += 1;
+                }
+            }
+        }
         eprintln!("loaded {} memories", cache.len());
         Ok(())
     }
@@ -199,13 +218,53 @@ impl Store {
             }
         }
         txn.commit()?;
-        let mut cache = self.cache.write();
-        if let Some(existing) = cache.iter_mut().find(|m| m.id == mem.id) {
-            *existing = mem.clone();
-        } else {
-            cache.push(mem.clone());
+        // v1.7(D2): 同步维护容器引用计数 —— 覆盖写入时须先减掉旧版本的引用。
+        // 锁不嵌套（先释放 cache 写锁，再动计数锁），避免任何锁顺序风险。
+        let old_containers: Option<Vec<String>> = {
+            let mut cache = self.cache.write();
+            let old = cache
+                .iter()
+                .find(|m| m.id == mem.id)
+                .map(|m| m.space.containers.clone());
+            if let Some(existing) = cache.iter_mut().find(|m| m.id == mem.id) {
+                *existing = mem.clone();
+            } else {
+                cache.push(mem.clone());
+            }
+            old
+        };
+        if let Some(old) = old_containers {
+            self.dec_container_refs(&old);
         }
+        self.inc_container_refs(&mem.space.containers);
         Ok(())
+    }
+
+    /// 增加容器引用计数（v1.7 D2）。
+    fn inc_container_refs(&self, containers: &[String]) {
+        if containers.is_empty() {
+            return;
+        }
+        let mut cc = self.container_counts.write();
+        for c in containers {
+            *cc.entry(c.clone()).or_insert(0) += 1;
+        }
+    }
+
+    /// 减少容器引用计数，归零即从集合移除（v1.7 D2）。
+    fn dec_container_refs(&self, containers: &[String]) {
+        if containers.is_empty() {
+            return;
+        }
+        let mut cc = self.container_counts.write();
+        for c in containers {
+            if let Some(n) = cc.get_mut(c) {
+                *n -= 1;
+                if *n == 0 {
+                    cc.remove(c);
+                }
+            }
+        }
     }
 
     pub fn get_by_id(&self, id: &str) -> Option<Memory> {
@@ -409,6 +468,22 @@ impl Store {
 
     pub fn all(&self) -> Vec<Memory> {
         self.cache.read().clone()
+    }
+
+    /// 在**不拷贝全库**的前提下访问 cache（v1.7 D1①）。
+    ///
+    /// `all()` 会把整个库深拷贝成 `Vec<Memory>`（604 条实测 185µs），而多数
+    /// 调用方只是"过滤 + 取少量结果"。本方法把闭包放进读锁内执行，
+    /// 只对真正命中的条目做 clone。
+    ///
+    /// **约束**：闭包内不得调用任何会获取 `cache` 写锁的方法（`put` / `forget` /
+    /// `decay_all` / `backfill_*` 等），否则死锁。只读方法（`get_cached` 除外，
+    /// 它自己会拿读锁 —— 读锁可重入性由 `parking_lot` 保证，但请避免嵌套）。
+    ///
+    /// 需要 owned 的全量副本时仍用 [`Store::all`]。
+    pub fn with_cache<R>(&self, f: impl FnOnce(&[Memory]) -> R) -> R {
+        let guard = self.cache.read();
+        f(&guard)
     }
 
     // ── 感官索引 (Proust: involuntary sensory-triggered recall) ──
@@ -770,23 +845,19 @@ impl Store {
     /// 2. 忽略大小写同名
     /// 3. 同前缀 + 目标后缀被包含（如 `物件:筑` → `物件:筑弦`、`物件:筑/细弦`）
     pub fn matching_containers(&self, target: &str) -> Vec<String> {
-        let cache = self.cache.read();
+        // v1.7(D2): 读增量维护的容器集合，不再遍历全库。
+        // 匹配规则与判定顺序和 v1.6 完全一致（见上方文档）。
+        let counts = self.container_counts.read();
         let target_lower = target.to_lowercase();
-        let mut all: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for mem in cache.iter() {
-            for c in &mem.space.containers {
-                all.insert(c.as_str());
-            }
-        }
         let mut out: Vec<String> = Vec::new();
         // 1) 精确
-        if all.contains(target) {
+        if counts.contains_key(target) {
             out.push(target.to_string());
         }
         // 2) 忽略大小写
-        for c in &all {
-            if c.to_lowercase() == target_lower && *c != target {
-                out.push((*c).to_string());
+        for c in counts.keys() {
+            if c.to_lowercase() == target_lower && c != target {
+                out.push(c.clone());
             }
         }
         // 3) 前缀 + 后缀包含
@@ -795,9 +866,9 @@ impl Store {
             let suffix = &target[colon + 1..];
             if !suffix.is_empty() {
                 let suffix_lower = suffix.to_lowercase();
-                for c in &all {
-                    if c.starts_with(prefix) && c.to_lowercase().contains(&suffix_lower) && *c != target {
-                        out.push((*c).to_string());
+                for c in counts.keys() {
+                    if c.starts_with(prefix) && c.to_lowercase().contains(&suffix_lower) && c != target {
+                        out.push(c.clone());
                     }
                 }
             }
@@ -805,6 +876,41 @@ impl Store {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// 当前库内 distinct 容器数量（v1.7 D2，供 `taodb_stats` 观测）。
+    pub fn distinct_container_count(&self) -> usize {
+        self.container_counts.read().len()
+    }
+
+    /// 常驻内存的**下界估算**（字节）（v1.7 E1）。
+    ///
+    /// 背景：`load_all` 把全库载入 `Vec<Memory>`，**没有分页、没有驱逐、没有上限**
+    /// （`SELF_AUDIT_v1.3.md` §六 E1）。在引入容量策略之前，至少要让"库有多大、
+    /// 内存里占多少"**可见**。
+    ///
+    /// 方法：对前 64 条做 bincode 序列化求均值，再乘总条数。
+    /// **这是下界** —— 序列化字节数不含 Rust 结构的对齐填充、`Vec` 的容量余量，
+    /// 也不含容器索引等辅助结构的开销。用于容量告警足够，不可用作精确计量。
+    pub fn memory_bytes_estimate(&self) -> usize {
+        self.with_cache(|cache| {
+            if cache.is_empty() {
+                return 0;
+            }
+            let sample = cache.len().min(64);
+            let mut total = 0usize;
+            let mut counted = 0usize;
+            for m in cache.iter().take(sample) {
+                if let Ok(bytes) = bincode::serialize(m) {
+                    total += bytes.len();
+                    counted += 1;
+                }
+            }
+            if counted == 0 {
+                return 0;
+            }
+            (total / counted) * cache.len()
+        })
     }
 
     /// 把查询容器扩展为「所有既有同族容器」的并集（v1.2 读路径规范化）。
@@ -962,8 +1068,19 @@ impl Store {
         txn.commit()?;
         // commit 成功后才动内存 —— 避免"磁盘没写、内存已删"
         if found {
-            let mut cache = self.cache.write();
-            cache.retain(|m| m.id.to_string() != memory_id);
+            let removed: Option<Vec<String>> = {
+                let mut cache = self.cache.write();
+                let r = cache
+                    .iter()
+                    .find(|m| m.id.to_string() == memory_id)
+                    .map(|m| m.space.containers.clone());
+                cache.retain(|m| m.id.to_string() != memory_id);
+                r
+            };
+            // v1.7(D2): 同步回收容器引用
+            if let Some(r) = removed {
+                self.dec_container_refs(&r);
+            }
         }
         Ok(found)
     }
