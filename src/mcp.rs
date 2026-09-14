@@ -696,6 +696,9 @@ impl TaodbMcp {
                     "crc_mismatch_count": self.store.crc_mismatch_count(),
                     // v1.7（B-2）：因损坏而未加载的记录数。非零即表示库能打开但有数据被跳过。
                     "skipped_records": self.store.skipped_records(),
+                    // v1.9（B-3）：启动时检测到的降级原因。非 null 表示库处在异常状态
+                    // （当前唯一情形：文件存在但长度为 0 ⇒ 被截断/清空，被 redb 当新库初始化）。
+                    "degraded_reason": self.store.degraded_reason(),
                     "db_path": self.store.db_path().display().to_string(),
                     // v1.7（E1）：容量可见性 —— load_all 无上限，至少让规模可见。
                     // 下界估算（bincode 长度外推，不含结构开销与索引）。

@@ -24,7 +24,9 @@ const TABLE_SENSE_INDEX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("s
 const TABLE_SUPERSESSION: TableDefinition<&[u8], &[u8]> = TableDefinition::new("supersession");
 
 pub struct Store {
-    db: Database,
+    /// redb 句柄。用 `Option` 包装是为了在 `Drop` 中**手动**释放 ——
+    /// `Database::drop` 会做清理写回，在损坏的库上可能 panic（见 `impl Drop`）。
+    db: Option<Database>,
     cache: RwLock<Vec<Memory>>,
     /// 最近一次被吞掉的存储层错误（v1.4）。
     ///
@@ -66,6 +68,16 @@ pub struct Store {
     /// 现在改为跳过并计数：库能打开，但**跳过必须可见**（stderr + `last_error` +
     /// `taodb_stats.skipped_records`），否则就是换了一种静默。
     skipped_records: AtomicUsize,
+    /// 启动时检测到的降级原因（v1.9 B-3）。
+    ///
+    /// 目前只有一种情形：**库文件存在但长度为 0**。
+    /// 实测：全新库即使从未写入也有 **1 MB** 初始结构（redb 的页布局），
+    /// 因此 0 字节只可能是被截断 / 清空。而 redb 会把空文件**当作新库初始化**
+    /// （`Builder::create` 的文档明说），于是打开后 `loaded 0 memories`、
+    /// `memory_count = 0`，与"这个项目还没有记忆"**完全无法区分**。
+    ///
+    /// 本字段让这种"静默全失"变得可见 —— 由 `taodb_stats.degraded_reason` 暴露。
+    degraded_reason: RwLock<Option<String>>,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -89,8 +101,65 @@ fn timeline_end(time_ns: i64) -> Vec<u8> {
 }
 
 impl Store {
+    /// 取 redb 句柄（`Drop` 之外恒为 `Some`）。
+    fn db(&self) -> &Database {
+        self.db.as_ref().expect("taodb: db 已释放")
+    }
+
+    /// 打开（或创建）一个库。
+    ///
+    /// **本方法不会 panic** —— 内部的存储层崩溃会被拦截并转成 `Err`（v1.9 B-4）。
     pub fn open<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let base = path.as_ref();
+        let path = path.as_ref().to_path_buf();
+        // v1.9（B-4）：redb 在遇到部分损坏时会走 `unreachable!()` **直接 panic**
+        // （60 次单页破坏实测 **8~13%**）。若不拦截，MCP 进程会崩溃退出，
+        // 客户端只看到连接断开，完全拿不到"库已损坏"这个信息。
+        //
+        // 前置评估（`examples/panic_recovery_probe.rs`，60 次）：
+        //   · 拦截后健康库仍可读写 —— 5/5 成功，0 失败
+        //   · 反复 panic 无文件描述符泄漏（9 → 9）
+        //   · 再次打开同一个坏库行为一致（内部状态未被污染）
+        //
+        // 已知局限：若 panic 发生在 redb 更深的内部状态里，unwind 期间的 `Drop`
+        // 可能再次 panic（double panic → abort）。实测未出现，但无法排除。
+        // 这里是**隔离**而非修复 —— `unreachable!()` 属 redb 上游问题。
+        // 隔离期间临时静音 panic hook：否则 stderr 会出现
+        // `thread 'main' panicked at ...`，让读日志的人以为 taodb 自己崩了 ——
+        // 而实际上这正是被拦截下来的存储层崩溃，信息已收进返回的 Err。
+        //
+        // 竞态限制：panic hook 是**进程级**的。若恰好在此期间其它线程 panic，
+        // 其输出会被静音（unwind 行为不受影响）。`Store::open` 是单线程短调用，
+        // 且 open 期间 taodb 不派生线程，因此窗口可忽略。
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::open_inner(&path)));
+        std::panic::set_hook(prev_hook);
+
+        match outcome {
+            Ok(result) => result,
+            Err(payload) => {
+                let detail = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "未知原因".into());
+                // 给出**实际的库文件路径**（open_inner 会把它拼在 base 目录下），
+                // 而不是调用方传入的目录 —— 否则用户拿到的路径无法直接定位文件。
+                let db_file = if path.is_dir() {
+                    path.join("taodb.redb")
+                } else {
+                    path.clone()
+                };
+                Err(anyhow::anyhow!(
+                    "打开 taodb 数据库时存储层内部崩溃（已拦截，进程未退出）：{}\n  详情：{detail}\n  这通常意味着库文件已损坏。请从备份恢复，或运行 `taodb` 的诊断工具定位。",
+                    db_file.display()
+                ))
+            }
+        }
+    }
+
+    /// [`Store::open`] 的实现体（不含 panic 隔离层）。
+    fn open_inner(base: &Path) -> Result<Self> {
         if !base.exists() {
             std::fs::create_dir_all(base).with_context(|| format!("创建 taodb 数据目录失败：{}", base.display()))?;
         }
@@ -99,6 +168,18 @@ impl Store {
         } else {
             base.to_path_buf()
         };
+        // v1.9（B-3）：在 redb 把空文件当作新库初始化**之前**检测 —— 之后文件就非空了。
+        let degraded_reason: Option<String> = match std::fs::metadata(&db_path) {
+            Ok(meta) if meta.len() == 0 => Some(format!(
+                "数据库文件存在但长度为 0（{}）。正常库即使从未写入也有 MB 级初始结构，0 字节通常意味着文件被截断或清空；redb 会把它当作新库初始化，因此本次将按「空库」运行。若这里本应有数据，请从备份恢复。",
+                db_path.display()
+            )),
+            _ => None,
+        };
+        if let Some(reason) = &degraded_reason {
+            eprintln!("[taodb] 警告：{reason}");
+        }
+
         // v1.6: 每一步失败都带上库路径 —— 此前只有裸的 "I/O error: invalid data"
         let db = Database::create(&db_path).with_context(|| {
             format!(
@@ -123,7 +204,7 @@ impl Store {
                 .with_context(|| format!("初始化表结构失败：{}", db_path.display()))?;
         }
         let store = Self {
-            db,
+            db: Some(db),
             cache: RwLock::new(Vec::new()),
             recall_boost: RwLock::new(std::collections::HashMap::new()),
             last_error: RwLock::new(None),
@@ -131,6 +212,7 @@ impl Store {
             crc_mismatch_count: AtomicUsize::new(0),
             container_counts: RwLock::new(HashMap::new()),
             skipped_records: AtomicUsize::new(0),
+            degraded_reason: RwLock::new(degraded_reason),
         };
         store.load_all()?;
         Ok(store)
@@ -144,7 +226,7 @@ impl Store {
     fn load_all(&self) -> Result<()> {
         let path = self.db_path.display().to_string();
         let txn = self
-            .db
+            .db()
             .begin_read()
             .with_context(|| format!("开启读事务失败：{path}"))?;
         let table = txn
@@ -240,7 +322,7 @@ impl Store {
     pub fn put(&self, mem: &Memory) -> Result<()> {
         let raw = bincode::serialize(mem)?;
         let with_crc = crate::crc::encode_with_crc(&raw);
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             table.insert(mem.id.to_string().as_bytes(), with_crc.as_slice())?;
@@ -319,7 +401,7 @@ impl Store {
     }
 
     pub fn get_by_id(&self, id: &str) -> Option<Memory> {
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("get_by_id/begin_read", e);
@@ -363,7 +445,7 @@ impl Store {
 
     /// 按时间范围查询记忆 ID（O(log n + k)）
     pub fn time_range(&self, from_ns: i64, to_ns: i64, limit: usize) -> Vec<String> {
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("time_range/begin_read", e);
@@ -470,7 +552,7 @@ impl Store {
         }
 
         // 按时间范围扫描
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("window_memories/begin_read", e);
@@ -543,7 +625,7 @@ impl Store {
 
     /// 用感官锚点查询共享记忆的 ID 列表
     pub fn get_ids_by_senses(&self, impressions: &[String], limit: usize) -> Vec<String> {
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("get_ids_by_senses/begin_read", e);
@@ -585,7 +667,7 @@ impl Store {
         if mem.senses.is_empty() {
             return Ok(());
         }
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         let mut table = txn.open_table(TABLE_SENSE_INDEX)?;
         for sense in &mem.senses {
             let key = sense.impression.as_bytes();
@@ -707,6 +789,14 @@ impl Store {
         &self.db_path
     }
 
+    /// 启动时检测到的降级原因（v1.9 B-3）。`None` = 未检测到异常。
+    ///
+    /// 非 `None` 当前只有一种情形：库文件存在但长度为 0（被截断/清空）。
+    /// 由 `taodb_stats.degraded_reason` 暴露。
+    pub fn degraded_reason(&self) -> Option<String> {
+        self.degraded_reason.read().clone()
+    }
+
     /// 自打开以来因损坏而**未加载**的记录数（v1.7 B-2）。
     ///
     /// 非零表示库内有记录被跳过 —— 由 `taodb_stats.skipped_records` 暴露。
@@ -724,7 +814,7 @@ impl Store {
     /// **生产代码不要调用。**
     #[doc(hidden)]
     pub fn put_raw_record_for_test(&self, id: &str, bytes: &[u8]) -> Result<()> {
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             table.insert(id.as_bytes(), bytes)?;
@@ -736,7 +826,7 @@ impl Store {
     /// **仅供测试**：读取指定 id 的落盘原始字节（含校验尾）。
     #[doc(hidden)]
     pub fn raw_record_for_test(&self, id: &str) -> Option<Vec<u8>> {
-        let txn = self.db.begin_read().ok()?;
+        let txn = self.db().begin_read().ok()?;
         let table = txn.open_table(TABLE_MEMORIES).ok()?;
         let v = table.get(id.as_bytes()).ok()??;
         Some(v.value().to_vec())
@@ -841,7 +931,7 @@ impl Store {
             }
             (n, map)
         };
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut si = txn.open_table(TABLE_SENSE_INDEX)?;
             let keys: Vec<Vec<u8>> = si.iter()?.flatten().map(|(k, _)| k.value().to_vec()).collect();
@@ -879,7 +969,7 @@ impl Store {
             }
         }
         if !updated.is_empty() {
-            let txn = self.db.begin_write()?;
+            let txn = self.db().begin_write()?;
             {
                 let mut table = txn.open_table(TABLE_MEMORIES)?;
                 for mem in &updated {
@@ -1025,7 +1115,7 @@ impl Store {
     /// 给 `Memory` 增字段会让既有 v1.1 数据库无法反序列化。独立表可随时新增，零迁移。
     pub fn superseded_map(&self) -> std::collections::HashMap<String, String> {
         let mut map = std::collections::HashMap::new();
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("superseded_map/begin_read", e);
@@ -1051,7 +1141,7 @@ impl Store {
 
     /// 记录一条失效指向（v1.2）：target 被 supersession 取代
     pub fn record_supersession(&self, target_id: &str, supersession_id: &str) -> Result<()> {
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut table = txn.open_table(TABLE_SUPERSESSION)?;
             table.insert(target_id.as_bytes(), supersession_id.as_bytes())?;
@@ -1062,7 +1152,7 @@ impl Store {
 
     /// 若该记忆已被取代，返回取代它的 supersession id（v1.2）
     pub fn superseded_by(&self, memory_id: &str) -> Option<String> {
-        let txn = match self.db.begin_read() {
+        let txn = match self.db().begin_read() {
             Ok(t) => t,
             Err(e) => {
                 self.record_error("superseded_by/begin_read", e);
@@ -1109,7 +1199,7 @@ impl Store {
     /// `Ok(true)` = 确实删除了一条；`Ok(false)` = 该 id 不存在。
     /// `Err(_)` = 写入失败，**未被删除**。
     pub fn forget(&self, memory_id: &str) -> Result<bool> {
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         let found = {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             table.remove(memory_id.as_bytes())?.is_some()
@@ -1191,7 +1281,7 @@ impl Store {
             }
             out
         };
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             for (id, bytes) in &payload {
@@ -1220,7 +1310,7 @@ impl Store {
             }
             out
         };
-        let txn = self.db.begin_write()?;
+        let txn = self.db().begin_write()?;
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             for (id, bytes) in &payload {
@@ -1229,5 +1319,20 @@ impl Store {
         }
         txn.commit()?;
         Ok(())
+    }
+}
+
+impl Drop for Store {
+    /// redb 的 `Database::drop` 会做清理写回，在**损坏的库上可能 panic**
+    /// —— 实测 80 次随机单页破坏中有 **2 次** panic 发生在 drop 阶段
+    /// （位置在 redb 的 `page_store/bitmap.rs`）。
+    ///
+    /// 若不在这里拦住，它会与外层 panic 叠加成 double panic ——
+    /// **double panic 会直接 abort，进程无法恢复**。
+    /// 此刻进程正在释放资源，drop 阶段的失败无需上报，吞掉即可。
+    fn drop(&mut self) {
+        if let Some(db) = self.db.take() {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || drop(db)));
+        }
     }
 }

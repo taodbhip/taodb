@@ -2,6 +2,75 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.9.0] - 2026-09-14
+
+**主题：B-3 / B-4 —— 让"静默全失"可见，让"进程崩溃"可处理。**
+
+### B-3 · 截断/空文件的静默数据全失
+
+**问题**：文件被截断为 0 后，redb 会把它**当作新库初始化** —— `open` 成功、
+`loaded 0 memories`、`memory_count = 0`、**零告警**。与"这个项目还没有记忆"
+完全无法区分。
+
+**修法**（选项 C，零成本特判）：在 redb 初始化**之前**检查「文件存在且长度为 0」。
+实测：全新库即使从未写入也有 **1 MB** 初始结构，因此 0 字节只可能是被截断/清空。
+
+- `Store::degraded_reason()` + `taodb_stats.degraded_reason`
+- `tests/degraded_startup.rs`（5 条）。**核心一条：全新库不得误报** ——
+  误报会让真实告警失去意义。
+
+### B-4 · redb panic 隔离
+
+**前置评估**（`examples/panic_recovery_probe.rs`，60 次单页破坏）：
+
+| 问题 | 结果 |
+|---|---|
+| redb 内部 panic 发生率 | **8~13%** |
+| 拦截后健康库能否继续用 | **5/5 成功，0 失败** |
+| 反复 panic 是否泄漏 fd | 否（9 → 9） |
+| 重试同一个坏库 | 行为一致（内部状态未被污染） |
+
+**实施**：
+
+- `Store::open` 外层 `catch_unwind` → 崩溃转为可读的 `Err`
+  （含**完整库文件路径** + redb 的原始 panic 信息）
+- 隔离期间**临时静音 panic hook** —— 否则 stderr 会打出
+  `thread 'main' panicked at ...`，让读日志的人以为 taodb 自己崩了
+- **`Store` 的 `drop` 也必须隔离**：实测 80 次破坏中有 **2 次** panic 发生在
+  drop 阶段（redb 的清理写回）。不拦会与外层 panic 叠加成 double panic →
+  **直接 abort，进程无法恢复**。因此 `db` 改为 `Option<Database>` + 手动 `Drop`
+- `tests/panic_isolation.rs`（3 条）。手法：破坏输入后直接调 `Store::open` ——
+  **隔离失效的话测试自己就会 panic 失败**
+
+**端到端**（同一个会触发 redb 崩溃的库）：
+
+| | v1.8 及更早 | v1.9 |
+|---|---|---|
+| exit code | **101（panic 崩溃）** | **1（优雅退出）** |
+| stderr | `thread 'main' panicked at buddy_allocator.rs:134` | `Error: 打开 taodb 数据库时存储层内部崩溃（已拦截，进程未退出）：<完整路径> / 详情：<redb 原始信息>` |
+
+### 真库回归
+
+604 条 · `skipped_records=0` · `crc_mismatch_count=0` · `degraded_reason=null` ·
+真实语料门禁 **7/7 PASS** —— 两项改动对健康数据零影响。
+
+### 验收
+
+- `cargo test`：212 → **220 passed**
+- fmt / clippy(`-D warnings`) clean
+- 新增 `tests/degraded_startup.rs`(5) · `tests/panic_isolation.rs`(3) ·
+  `examples/panic_recovery_probe.rs` · `examples/make_corrupt_db.rs`（新增 `panic` 模式）
+
+### 明确边界（未做，非遗漏）
+
+`catch_unwind` 只覆盖 **`Store::open` 与 `Store::drop`**。运行期的
+`put` / `recall` / `decay` 等路径**未隔离** —— 实测未观察到那些路径 panic
+（数据在内存 cache 中，写入走新页），但未做穷尽验证。
+
+### 仍待拍板
+
+B-6 分页/驱逐 · B-8 schema 版本化 · E2 reindex 分批提交
+
 ## [1.8.0] - 2026-09-14
 
 **主题：B-1 / B-2 —— 损坏记录不再全库阻断，也不再静默返回。**

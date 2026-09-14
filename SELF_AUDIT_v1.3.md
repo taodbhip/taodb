@@ -723,10 +723,12 @@ db_path            = .../tongjian/db/taodb.redb
 > 以下各项**都在 taodb 定义范围内**（J3/J4），但都涉及**数据语义或兼容性策略**，
 > 不是"改法问题"而是"取舍问题"，因此不动手。
 
-### 已决（2026-09-14，v1.8.0）
+### 已决（2026-09-14，v1.8.0 / v1.9.0）
 
 | 项 | 定案 | 理由 |
 |---|---|---|
+| **B-3**（v1.9.0） | **选 C（零字节特判）** —— 文件存在且长度为 0 时记 `degraded_reason` 并告警；**不引入**状态哨兵文件 | 实测全新库即使从未写入也有 **1 MB** 初始结构 ⇒ 0 字节是可靠信号；哨兵会改变"单文件零运维"特性 |
+| **B-4**（v1.9.0） | **实施 `catch_unwind` 隔离**（覆盖 `Store::open` **与 `Store::drop`**） | 前置评估通过：拦截后健康库 **5/5 可用**、反复 panic **无 fd 泄漏**、重试同一坏库状态未污染 |
 | **B-1** | **选 B（严格）** —— CRC 校验不匹配 → `load_all` 跳过、`get_by_id` 返回 `None`。**不选 C**（拒绝启动），因为一条坏不该让其余记录不可读 | `SECURITY.md` §Design Notes 明文承诺 *"mismatches return a corruption error rather than silently returning bad data"* —— 严格是**兑现承诺**，容忍是偏离 |
 | **B-2** | **选 B（跳过 + 计数可见）** | 现状"一条坏 → 全库打不开"会把完好的记录一起锁死；跳过必须可见（stderr + `last_error` + `stats.skipped_records`），否则就是换一种静默 |
 
@@ -740,9 +742,19 @@ db_path            = .../tongjian/db/taodb.redb
 **端到端实测（同一含 2 条损坏记录的库）**：v1.7 及更早 → MCP **exit=1**（全库打不开）；
 v1.8 → exit=0，`memory_count=3` / `skipped_records=2` / `crc_mismatch_count=2`，stderr 逐条告警。
 
-**真库回归**：604 条 · `skipped_records=0` · `crc_mismatch_count=0` · 门禁 7/7 —— 零影响。
+**真库回归**（v1.8.0 + v1.9.0 后）：604 条 · `skipped_records=0` · `crc_mismatch_count=0` ·
+`degraded_reason=null` · 门禁 7/7 —— 两项改动对健康数据零影响。
 
-### 待拍板（B 类其余）
+**B-4 的实测边界**：`catch_unwind` **只覆盖 `open` 与 `drop`**。运行期
+（`put` / `recall` / `decay`）未隔离 —— 实测未观察到那些路径 panic
+（数据在内存 cache、写入走新页），但未做穷尽验证。
+
+**B-4 的关键细节（差点漏掉）**：`Store` 的 **`drop` 阶段也会 panic**
+（80 次破坏中 2 次，redb 的清理写回）。若只包 `open` 不包 `drop`，
+drop 的 panic 会与外层叠加成 double panic → **abort**。因此 `db` 改为
+`Option<Database>` + 手动 `Drop`。最初我只包了 `open`，测试立刻抓出来了。
+
+### 待拍板（B 类其余：B-6 分页/驱逐 · B-8 schema 版本化 · E2 reindex 分批）
 
 ### B-1 · CRC 校验失败时是否拒绝返回数据
 
@@ -762,7 +774,7 @@ v1.8 → exit=0，`memory_count=3` / `skipped_records=2` / `crc_mismatch_count=2
 | **A**（现状） | `load_all` 用 `?` → **全库打不开**（v1.6 已让错误可定位） | 一条坏记录阻断整个项目 |
 | **B** 跳过 + 计数 | 跳过该条，`skipped_records` 计数并在 stats 暴露 | 库能打开，但**必须可见**，否则就是新的静默 |
 
-### B-3 · 截断/空文件导致的静默全失
+### B-3 · 截断/空文件导致的静默全失 → **已决（v1.9.0，选 C）**
 
 现状：文件被截断为 0 → `open` 成功、`loaded 0 memories`、`stats.memory_count = 0`、
 `last_error = null` —— 与"新项目还没有记忆"完全无法区分。
@@ -773,7 +785,7 @@ v1.8 → exit=0，`memory_count=3` / `skipped_records=2` / `crc_mismatch_count=2
 | **B** 状态哨兵 | 数据目录加一个 `.taodb-state`（记录 count + 最后写入时间），open 时对不上即告警 | **改变"单文件零运维"特性**（数据目录多一个文件） |
 | **C** 零字节特判 | 仅"文件存在且长度 0"时告警 | 零成本，但覆盖不到部分损坏 |
 
-### B-4 · redb 内部 panic 隔离
+### B-4 · redb 内部 panic 隔离 → **已决（v1.9.0，实施）**
 
 实测：60 次单页破坏中 **13.3% 触发 redb 内部 panic**；`catch_unwind` 包住完整生命周期
 （含 `Store` 的 drop）可 **8/8 拦截、0 逃逸**。
