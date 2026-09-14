@@ -236,19 +236,33 @@ impl TaodbMcp {
                 if let Some(cs) = args.get("containers").and_then(|v| v.as_array()) {
                     let raw_containers: Vec<String> =
                         cs.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                    // 模糊匹配 + 规范化已有 container
-                    let mut normalized = Vec::new();
+                    // v1.3: 写路径只做**无损纠错**（精确 / 仅大小写差异）。
+                    // 前缀族命中不再改写容器 —— v1.2 会取字典序第一个同族名，
+                    // 把 `物件:筑` 写成 `物件:两根弦的筑`（语义可能是错的）。
+                    // 改为保留原值 + 在响应里提示同族命名，由调用方决定是否统一。
+                    let mut normalized = Vec::with_capacity(raw_containers.len());
+                    let mut family_hints: Vec<String> = Vec::new();
                     for c in &raw_containers {
-                        if let Some(matched) = self.store.fuzzy_match_container(c) {
-                            if &matched != c {
-                                suggestions.push(format!("container '{}' 已规范化为 '{}'", c, matched));
+                        match self.store.normalize_container_for_write(c) {
+                            Some(fixed) => {
+                                suggestions.push(format!("container '{c}' 已规范化为 '{fixed}'"));
+                                normalized.push(fixed);
                             }
-                            normalized.push(matched);
-                        } else {
-                            normalized.push(c.clone());
+                            None => normalized.push(c.clone()),
+                        }
+                        let siblings = self.store.sibling_containers(c);
+                        if !siblings.is_empty() {
+                            let shown: Vec<&str> = siblings.iter().take(3).map(|s| s.as_str()).collect();
+                            family_hints.push(format!(
+                                "'{c}' 在库中有 {} 个同族命名（{}{}）。已按原值写入，召回时按同族一并命中。",
+                                siblings.len(),
+                                shown.join("、"),
+                                if siblings.len() > shown.len() { "…" } else { "" }
+                            ));
                         }
                     }
                     mem.space.containers = normalized;
+                    suggestions.extend(family_hints.into_iter().take(3));
                 }
                 if let Some(topo_json) = args.get("topology").and_then(|v| v.as_str())
                     && let Ok(parsed) = serde_json::from_str::<Vec<TopoRel>>(topo_json)
@@ -318,7 +332,7 @@ impl TaodbMcp {
                     }
                 }
 
-                // ── v1.2: 结构化容器前缀 → 字段投影 ──
+                // ── v1.2: 结构化容器前缀 → 字段投影（v1.3 起含情绪）──
                 //
                 // 让容器通道（走 `地` 维度）与字段通道（senses → sense_index →
                 // recall_sensory；body_state.sensations → `人` 维度）互通。
@@ -338,11 +352,20 @@ impl TaodbMcp {
                         crate::model::BODY_CONTAINER_PREFIX
                     ));
                 }
+                if projection.emotion > 0 {
+                    suggestions.push(format!(
+                        "{} 个 '{}' 容器已投影为 emotion 字段（衰减强度 {}）",
+                        projection.emotion,
+                        crate::model::EMOTION_CONTAINER_PREFIX,
+                        crate::model::PROJECTED_EMOTION_INTENSITY
+                    ));
+                }
 
-                // ── v1.2: 衰减强度兜底提示 ──
+                // ── v1.2: 衰减强度兜底提示（v1.3: 情绪容器也算已设）──
                 if mem.emotion.is_empty() {
                     warnings.push(format!(
-                        "未设 emotional_mark：衰减将使用默认强度 {}。设 emotional_mark 可让本条记忆在能量排序中获得真实区分度。",
+                        "未设 emotional_mark / '{}' 容器：衰减将使用默认强度 {}。设置后可让本条记忆在能量排序中获得真实区分度。",
+                        crate::model::EMOTION_CONTAINER_PREFIX,
                         crate::model::DECAY_BASE_DEFAULT
                     ));
                 }

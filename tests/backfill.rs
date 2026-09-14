@@ -51,7 +51,7 @@ fn backfill_projects_legacy_containers() {
         .is_empty()
     );
 
-    let (processed, senses, body) = s.backfill_structural_projection().unwrap();
+    let (processed, senses, body, _emotion) = s.backfill_structural_projection().unwrap();
     assert_eq!(processed, 1);
     assert_eq!(senses, 2);
     assert_eq!(body, 1);
@@ -95,11 +95,11 @@ fn backfill_is_idempotent_and_preserves_explicit_fields() {
     }];
     s.put(&m).unwrap();
 
-    let (_, senses1, body1) = s.backfill_structural_projection().unwrap();
+    let (_, senses1, body1, _) = s.backfill_structural_projection().unwrap();
     assert_eq!(senses1, 0, "同值不重复投影");
     assert_eq!(body1, 1);
     // 再跑一次不应有任何新增
-    let (_, senses2, body2) = s.backfill_structural_projection().unwrap();
+    let (_, senses2, body2, _) = s.backfill_structural_projection().unwrap();
     assert_eq!((senses2, body2), (0, 0), "回填必须幂等");
 
     let after = &s.all()[0];
@@ -114,7 +114,7 @@ fn backfill_leaves_memories_without_prefixes_untouched() {
     s.put(&legacy_mem("第5回 普通叙事", &["chapter", "卷三", "人物:甲"]))
         .unwrap();
     let before = s.all()[0].clone();
-    let (processed, senses, body) = s.backfill_structural_projection().unwrap();
+    let (processed, senses, body, _emotion) = s.backfill_structural_projection().unwrap();
     assert_eq!(processed, 1);
     assert_eq!((senses, body), (0, 0));
 

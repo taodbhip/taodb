@@ -116,8 +116,11 @@ pub struct SpatialCoord {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TopoRel {
+    #[serde(default)]
     pub direction: String,
+    #[serde(default)]
     pub target: String,
+    #[serde(default)]
     pub distance: String,
 }
 
@@ -133,31 +136,51 @@ pub struct Event {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SenseFrame {
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
     pub impression: String,
+    #[serde(default)]
     pub intensity: f32,
 }
 
+// v1.3: 这些结构由**调用方手写 JSON**（`body_state` / `emotional_mark` /
+// `potential_field` / `topology` 参数）。此前所有字段都是必填，而没人会写
+// `time_offset_ns` / `actions` 之类的内部字段 —— 于是 `serde_json::from_str` 失败，
+// 调用点用 `if let Ok(..)` 静默跳过，字段永远是空的。
+// （这正是"真实语料中 emotional_mark / body_state 全空"的另一半原因。）
+// `#[serde(default)]` 让缺省字段落 Default；对 bincode 存储无影响（位置编码，字段恒全）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BodyState {
+    #[serde(default)]
     pub time_offset_ns: i64,
+    #[serde(default)]
     pub posture: Option<String>,
+    #[serde(default)]
     pub sensations: Vec<String>,
+    #[serde(default)]
     pub actions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmotionalMark {
+    #[serde(default)]
     pub time_offset_ns: i64,
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub intensity: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PotentialField {
+    #[serde(default)]
     pub kind: String,
+    #[serde(default)]
     pub direction: [f32; 3],
+    #[serde(default)]
     pub strength: f32,
+    #[serde(default)]
     pub scope: String,
 }
 
@@ -481,17 +504,26 @@ pub fn parse_chapter_number(s: &str) -> Option<i64> {
 pub const SENSE_CONTAINER_PREFIX: &str = "感官:";
 /// 身体标记容器前缀。`身体标记:虎口茧` → `body_state.sensations`
 pub const BODY_CONTAINER_PREFIX: &str = "身体标记:";
+/// 情绪容器前缀。`情绪:哑` → `emotion` 字段（记忆衰减强度的来源）
+pub const EMOTION_CONTAINER_PREFIX: &str = "情绪:";
+
+/// 由 `情绪:` 容器投影出的情绪标注强度（v1.3）。
+///
+/// 容器名只携带标签、不携带数值，这里的默认值只保证"衰减强度不再恒等于兜底值"。
+/// 需要精细区分时显式传 `emotional_mark`（JSON，含 intensity）——显式优先。
+pub const PROJECTED_EMOTION_INTENSITY: f32 = 0.6;
 
 /// 投影结果计数
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ProjectionStats {
     pub senses: usize,
     pub body: usize,
+    pub emotion: usize,
 }
 
 impl ProjectionStats {
     pub fn total(self) -> usize {
-        self.senses + self.body
+        self.senses + self.body + self.emotion
     }
 }
 
@@ -527,6 +559,22 @@ pub fn project_structural_containers(mem: &mut Memory) -> ProjectionStats {
             if !mem.bodies[0].sensations.iter().any(|s| s == v) {
                 mem.bodies[0].sensations.push(v.to_string());
                 stats.body += 1;
+            }
+        } else if let Some(v) = c.strip_prefix(EMOTION_CONTAINER_PREFIX) {
+            let v = v.trim();
+            if v.is_empty() {
+                continue;
+            }
+            // v1.3: 情绪走同一条投影路径。此前衰减强度的唯一来源是显式
+            // `emotional_mark`，而真实用法只写容器 → 594 条记忆强度全部相同。
+            // 容器名给不出数值，用统一默认强度；显式 `emotional_mark` 的条目优先保留。
+            if !mem.emotion.iter().any(|e| e.label == v) {
+                mem.emotion.push(EmotionalMark {
+                    time_offset_ns: 0,
+                    label: v.to_string(),
+                    intensity: PROJECTED_EMOTION_INTENSITY,
+                });
+                stats.emotion += 1;
             }
         }
     }

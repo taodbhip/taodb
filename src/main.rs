@@ -192,13 +192,17 @@ fn main() -> anyhow::Result<()> {
             let store = taodb::Store::open(&data)?;
             let before = store.count();
             println!("库: {} （{} 条记忆）", data.display(), before);
-            let (processed, senses, body) = store.backfill_structural_projection()?;
+            let (processed, senses, body, emotion) = store.backfill_structural_projection()?;
             println!("✓ 扫描 {processed} 条");
             println!("✓ 新增 senses 投影: {senses}");
             println!("✓ 新增 body_state.sensations 投影: {body}");
+            println!("✓ 新增 emotion 投影: {emotion}");
             let indexed = store.all().iter().filter(|m| !m.senses.is_empty()).count();
+            let emotional = store.all().iter().filter(|m| !m.emotion.is_empty()).count();
             println!("✓ senses 字段填充: {indexed}/{before}");
-            println!("\n下一步：这些记忆现在可以被 taodb_recall_sensory 召回了。");
+            println!("✓ emotion 字段填充: {emotional}/{before} （衰减强度来源）");
+            println!("\n下一步：这些记忆现在可以被 taodb_recall_sensory 召回了；");
+            println!("        emotion 非空的记忆在 taodb_decay 后会获得有区分度的能量。");
             Ok(())
         }
         Cmd::Init {

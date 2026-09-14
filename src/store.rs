@@ -515,13 +515,14 @@ impl Store {
         Ok(n)
     }
 
-    /// 对库内全部记忆重跑结构化容器前缀投影，并把结果写回（v1.2 backfill）
+    /// 对库内全部记忆重跑结构化容器前缀投影，并把结果写回（v1.2 backfill / v1.3 含情绪）
     ///
-    /// 返回 (处理的记忆数, 新增 senses 数, 新增 body sensations 数)。
-    pub fn backfill_structural_projection(&self) -> Result<(usize, usize, usize)> {
+    /// 返回 (处理的记忆数, 新增 senses 数, 新增 body sensations 数, 新增 emotion 数)。
+    pub fn backfill_structural_projection(&self) -> Result<(usize, usize, usize, usize)> {
         let mut processed = 0usize;
         let mut senses_added = 0usize;
         let mut body_added = 0usize;
+        let mut emotion_added = 0usize;
         let mut updated: Vec<Memory> = Vec::new();
         {
             let mut cache = self.cache.write();
@@ -531,6 +532,7 @@ impl Store {
                 if stats.total() > 0 {
                     senses_added += stats.senses;
                     body_added += stats.body;
+                    emotion_added += stats.emotion;
                     updated.push(mem.clone());
                 }
             }
@@ -550,13 +552,37 @@ impl Store {
         if senses_added > 0 {
             self.rebuild_sense_index()?;
         }
-        Ok((processed, senses_added, body_added))
+        Ok((processed, senses_added, body_added, emotion_added))
     }
 
-    /// 模糊匹配已有的 container（找语义最近的）— 写路径用，返回**单个**规范化结果。
-    /// 读路径请用 [`Store::resolve_containers`]（v1.2）。
-    pub fn fuzzy_match_container(&self, target: &str) -> Option<String> {
-        self.matching_containers(target).into_iter().next()
+    /// 写路径容器规范化（v1.3 收紧）：只做**无损纠错**。
+    ///
+    /// v1.2 及更早用 `matching_containers(...).next()` 取字典序第一个前缀族命中，
+    /// 会把 `物件:筑` 改写成 `物件:两根弦的筑` —— 那是一次隐式语义判断，而且会选错
+    /// （真实语料中 `物件:筑` 有 9 个同族命名；第 322 回筑上十二根弦已全断，
+    /// 却被改写成第 281 回的旧名）。
+    ///
+    /// v1.3：只有**精确命中**或**仅大小写差异**才规范化（真正的拼写纠错）；
+    /// 前缀族命中一律保留原容器，改由 [`Store::sibling_containers`] 在响应里提示。
+    /// 读路径本就按前缀族扩展（[`Store::resolve_containers`]），召回不受影响。
+    ///
+    /// 返回 `None` = 原样保留。
+    pub fn normalize_container_for_write(&self, target: &str) -> Option<String> {
+        let lower = target.to_lowercase();
+        self.matching_containers(target)
+            .into_iter()
+            .find(|c| c != target && c.to_lowercase() == lower)
+    }
+
+    /// 同族容器（同前缀 + 后缀被包含），排除自身与大小写变体。
+    ///
+    /// 写入时用于**提示**调用方"库里有同族命名"，不做任何改写（v1.3）。
+    pub fn sibling_containers(&self, target: &str) -> Vec<String> {
+        let lower = target.to_lowercase();
+        self.matching_containers(target)
+            .into_iter()
+            .filter(|c| c.to_lowercase() != lower)
+            .collect()
     }
 
     /// 返回所有模糊命中的既有 container，按名称排序（确定性）。

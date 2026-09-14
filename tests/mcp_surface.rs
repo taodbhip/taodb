@@ -125,3 +125,38 @@ fn r5_memorize_marks_time_provenance() {
         "未提供叙事时间时必须显式标记墙钟来源"
     );
 }
+
+#[test]
+fn r9_write_path_does_not_rewrite_prefix_family() {
+    let mcp = src("mcp.rs");
+    assert!(
+        mcp.contains("normalize_container_for_write"),
+        "写路径必须走无损规范化入口（v1.3）"
+    );
+    assert!(
+        !mcp.contains("fuzzy_match_container"),
+        "v1.2 的 fuzzy_match_container 取字典序第一个同族名改写容器，语义可能错"
+    );
+    assert!(
+        mcp.contains("sibling_containers"),
+        "前缀族命中必须转为提示，而不是静默改写"
+    );
+}
+
+#[test]
+fn r10_emotion_channel_is_projected() {
+    let mcp = src("mcp.rs");
+    assert!(mcp.contains("projection.emotion"), "投影响应必须报告情绪投影数");
+    assert!(mcp.contains("EMOTION_CONTAINER_PREFIX"), "必须引用情绪容器前缀常量");
+    assert!(
+        mcp.contains("PROJECTED_EMOTION_INTENSITY"),
+        "响应里必须回显投影强度，否则调用方无从判断强度来源"
+    );
+    let model = src("model.rs");
+    assert!(model.contains("EMOTION_CONTAINER_PREFIX"));
+    assert!(model.contains("pub const PROJECTED_EMOTION_INTENSITY"));
+    assert!(
+        model.contains("stats.emotion"),
+        "情绪必须走与 senses / body 相同的投影路径"
+    );
+}

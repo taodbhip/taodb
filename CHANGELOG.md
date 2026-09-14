@@ -2,6 +2,56 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.3.0] - 2026-09-14
+
+**主题：消除写入侧的有损改写，补上衰减强度的来源，并把"写了也不生效"的字段通道修通。**
+
+v1.2 在真实语料上实跑后暴露三处遗留：写路径仍会**语义改写**用户输入的容器标签；
+衰减虽已启动，但 594 条记忆的强度**全部相同**；而更隐蔽的是第三处 ——
+`emotional_mark` / `body_state` 这类手写 JSON 参数**结构上就写不对**，写了也被静默丢弃。
+本版三处都修，均为纯字符串 / 反序列化层改动，零语义判断。
+
+### Fixed
+
+- **写路径容器规范化会语义改写（R9）**：`fuzzy_match_container` 取**字典序第一个**
+  前缀族命中 —— 真实语料中 `物件:筑` 有 9 个同族命名，写 `物件:筑` 会被改写成
+  `物件:两根弦的筑`（第 281 回的旧名），而第 322 回筑上十二弦已全断、是空筑。
+  这不只是多余，而是**语义错误**。改为 `Store::normalize_container_for_write`：
+  只有精确命中 / 仅大小写差异才规范化（真正的拼写纠错），前缀族命中**保留原容器**，
+  并转为 `Store::sibling_containers` 提示，由调用方决定是否统一命名。
+  读路径本就按前缀族扩展，召回不受影响。
+- **显式字段通道静默失效（R11）**：`body_state` / `emotional_mark` / `potential_field` /
+  `topology` 是**调用方手写的 JSON**，但这些结构的所有字段都是必填 ——
+  而没人会写 `time_offset_ns` / `actions` / `scope` 这类内部字段。
+  `serde_json::from_str` 失败后，调用点用 `if let Ok(..)` **静默跳过**，字段永远是空的。
+  这解释了真实语料中 `emotional_mark` 0/594 的另一半原因：
+  不只"没写"，也是**"写了也不生效"**。
+  给 `TopoRel` / `SenseFrame` / `BodyState` / `EmotionalMark` / `PotentialField`
+  的所有字段加 `#[serde(default)]`。**对 bincode 存储无影响**（位置编码，字段恒全），
+  既有库直接打开。
+
+### Added
+
+- **情绪容器投影（R10）**：`情绪:<标签>` → `emotion` 字段。此前 `potential_energy`
+  的强度唯一来源是显式 `emotion[].intensity`，而真实用法只写容器 →
+  594 条记忆的衰减强度**全部相同**（机制在跑，但没有区分度）。
+  情绪现走与 `感官:` / `身体标记:` 完全相同的投影路径，`taodb reindex` 可回填存量。
+- `Store::normalize_container_for_write` / `Store::sibling_containers`
+- `model::EMOTION_CONTAINER_PREFIX` / `model::PROJECTED_EMOTION_INTENSITY`
+- `ProjectionStats.emotion`；`Store::backfill_structural_projection` 返回四元组
+
+### Changed
+
+- `taodb_memorize` 响应新增情绪投影提示；"未设强度"告警对 `情绪:` 容器同步生效
+- `taodb reindex` 输出新增 emotion 填充统计
+- `Store::fuzzy_match_container` **移除**（语义已拆分到上述两个方法）
+
+### Upgrade notes
+
+- `backfill_structural_projection` 返回值由三元组变**四元组**（破坏性，仅影响直接
+  调用该 API 的代码；CLI 不受影响）
+- 数据无需迁移：既有库直接打开
+
 ## [1.2.0] - 2026-09-14
 
 **主题：让已有机制真的生效。** 本版不新增概念，只把引擎已经声明、但在真实语料上
