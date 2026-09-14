@@ -23,7 +23,7 @@ Every memory has a `potential_energy` value (0.0 to 1.0) and an `energy_floor` (
 
 | Layer | Energy Range | Behavior |
 |-------|-------------|----------|
-| **Working** | Full access within time window | `recall(within_days=30)` returns these |
+| **Working** | Full access within time window | `recall(narrative_span_days=30)` returns these |
 | **Long-term** | Decaying, retrievable above threshold | `recall(min_energy=0.3)` returns high-energy ones |
 | **Permanent** | `energy_floor ≥ 0.5` — never decays below floor | Always hit by recall; set for rules, architecture, world-building |
 | **Forgotten** | Below threshold | Not actively recalled; trace remains, can be reawakened |

@@ -106,7 +106,7 @@ fn test_recall_space_proximity() {
         body_state: None,
     };
     let window = recall_window(&store, &query, 3);
-    assert!(window.memories.len() >= 1);
+    assert!(!window.memories.is_empty());
     let has_kitchen = window
         .memories
         .iter()

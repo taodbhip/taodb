@@ -2,33 +2,66 @@
 //!
 //! 五维检索（道/天/地/人/物），LLM 驱动维度组合。
 //! 核心改变：锚点从墙上时钟移到数据内部——从匹配 containers 的最新记忆推导。
+//!
+//! v1.2 变更：
+//! - 容器读路径规范化（`Store::resolve_containers`），与写路径对齐
+//! - 返回顺序确定（按 `(time_ns, ulid)`），不再是 `HashSet` 迭代序
+//! - 锚点只认叙事来源记忆，墙上时钟不再把锚点拉出故事线
+//! - 被 supersede 的记忆确定性降权
 
 use crate::model::{
-    ConstraintRecallRequest, Memory, MemoryScore, NarrativeRecallRequest, Query, RecallWindow, SensoryRecallRequest,
-    TimeStamp,
+    ConstraintRecallRequest, ConstraintRecallResult, Memory, MemoryScore, NarrativeRecallRequest, Order, Query,
+    RecallWindow, SensoryRecallRequest, TimeStamp,
 };
 use crate::store::Store;
 use std::collections::HashSet;
 
 const RECONSOLIDATION_BOOST: f32 = 0.05;
 
+/// 被 supersede 的记忆在召回打分中的折扣 (v1.2)
+pub const SUPERSEDED_DISCOUNT: f32 = 0.3;
+
+/// 按给定顺序排列召回结果。排序键是时间，不是相关性。
+fn sort_memories(memories: &mut [Memory], order: Order) {
+    match order {
+        Order::Chronological => memories.sort_by_key(|m| (m.time.absolute_ns, m.id)),
+        Order::RecentFirst => memories.sort_by_key(|m| std::cmp::Reverse((m.time.absolute_ns, m.id))),
+    }
+}
+
 // ── 第一层: 约束层召回 (Shadow-Loom: WorldModel constraints) ──
 // 会话启动时自动加载。返回所有 energy_floor >= min_floor 的记忆。
 // 这些记忆永不衰减，永远在 LLM 上下文里。
+//
+// v1.2: supersession 记忆不再计入约束层（它只是失效声明，不是世界模型），
+//       并且返回截断元信息，不再静默丢弃。
 
 pub fn recall_constraints(store: &Store, req: &ConstraintRecallRequest) -> Vec<Memory> {
+    recall_constraints_with_meta(store, req).memories
+}
+
+pub fn recall_constraints_with_meta(store: &Store, req: &ConstraintRecallRequest) -> ConstraintRecallResult {
     let mut result: Vec<Memory> = store
         .all()
         .into_iter()
-        .filter(|m| m.is_constraint() && m.energy_floor >= req.min_floor)
+        .filter(|m| m.is_constraint() && !m.is_supersession() && m.energy_floor >= req.min_floor)
         .collect();
+    let total = result.len();
     result.sort_by(|a, b| {
         b.energy_floor
             .partial_cmp(&a.energy_floor)
             .unwrap_or(std::cmp::Ordering::Equal)
+            // 同分时按时间升序，保证确定性（v1.2）
+            .then_with(|| (a.time.absolute_ns, a.id).cmp(&(b.time.absolute_ns, b.id)))
     });
+    let truncated = total > req.top_k;
     result.truncate(req.top_k);
-    result
+    ConstraintRecallResult {
+        memories: result,
+        total,
+        top_k: req.top_k,
+        truncated,
+    }
 }
 
 // ── 第二层: 感官触发召回 (Proust: involuntary memory) ──
@@ -40,7 +73,11 @@ pub fn recall_sensory(store: &Store, req: &SensoryRecallRequest) -> Vec<Memory> 
     if req.senses.is_empty() {
         return vec![];
     }
-    store.sensory_recall(&req.senses, req.top_k, req.narrative_span_days)
+    let mut hits = store.sensory_recall(&req.senses, req.top_k, req.narrative_span_days);
+    // v1.2: supersession 记录只是失效声明，不参与联想召回
+    // （它继承原记忆的容器与感官锚点，否则会污染每一个带感官标签的召回）
+    hits.retain(|m| !m.is_supersession());
+    hits
 }
 
 // ── 第三层: 叙事时空召回 (现有多维召回的重构入口) ──
@@ -85,7 +122,8 @@ pub fn recall_narrative(store: &Store, req: &NarrativeRecallRequest) -> RecallWi
     );
 
     // 过滤掉约束层记忆 (以防 energy_floor 设得低混进来了)
-    window.memories.retain(|m| !m.is_constraint());
+    // v1.2: supersession 是失效声明，不属于叙事层
+    window.memories.retain(|m| !m.is_constraint() && !m.is_supersession());
     // P0-4 fix: post-filter by requested persons/locations/objects (intersection across types, union within type)
     let has_person = !req.persons.is_empty();
     let has_location = !req.locations.is_empty();
@@ -173,6 +211,33 @@ pub fn recall_multidimensional(
     min_energy: f32,
     active_dimensions: &[String],
 ) -> RecallWindow {
+    recall_multidimensional_ordered(
+        store,
+        query,
+        top_k,
+        narrative_span_days,
+        min_energy,
+        active_dimensions,
+        Order::Chronological,
+    )
+}
+
+/// 多维度时空展开（v1.2：带返回顺序控制）
+///
+/// 1. 容器规范化（读路径与写路径对齐）
+/// 2. 推导叙事锚点：只认叙事来源记忆，从匹配 containers 的最新者取
+/// 3. 沿各维度并行展开：天 / 地 / 道 / 人 / 物
+/// 4. 合并、去重、按多维评分排序取 top_k
+/// 5. **按 `order` 重排**（时间序，不是相关性序），保证确定性
+pub fn recall_multidimensional_ordered(
+    store: &Store,
+    query: &Query,
+    top_k: usize,
+    narrative_span_days: i64,
+    min_energy: f32,
+    active_dimensions: &[String],
+    order: Order,
+) -> RecallWindow {
     let all_dims = active_dimensions.is_empty();
     let dim = |name: &str| all_dims || active_dimensions.iter().any(|d| d == name);
 
@@ -180,10 +245,25 @@ pub fn recall_multidimensional(
     let mut all_memories: Vec<Memory> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
+    // ── 容器规范化（v1.2）：读路径此前不做，导致"写进去能纠正、读出来查不到" ──
+    let raw_containers: Vec<String> = query.context_space.containers.clone();
+    let context_containers: Vec<String> = store.resolve_containers(&raw_containers);
+    if context_containers.len() != raw_containers.len() {
+        recall_paths.push(format!(
+            "容器规范化: {:?} → {} 个同族容器",
+            raw_containers,
+            context_containers.len()
+        ));
+    }
+
     // ── 锚点推导 ──
-    let context_containers: Vec<String> = query.context_space.containers.clone();
-    let anchor_ns = derive_narrative_anchor(store, &context_containers);
-    recall_paths.push(format!("anchor: {} (containers: {:?})", anchor_ns, context_containers));
+    let (anchor_ns, anchor_src) = derive_narrative_anchor_ex(store, &context_containers);
+    recall_paths.push(format!(
+        "anchor: {} ({}) containers={:?}",
+        anchor_ns,
+        anchor_src.as_str(),
+        context_containers
+    ));
 
     // ── 天: 叙事时间轴展开 ──
     if dim("天") {
@@ -323,6 +403,9 @@ pub fn recall_multidimensional(
         .map(|t| t.to_lowercase())
         .collect();
 
+    // v1.2: 失效指向表 —— 被 supersede 的记忆确定性降权，不再"让 LLM 自己判断"
+    let superseded = store.superseded_map();
+
     let mut scored: Vec<(&Memory, f32, MemoryScore)> = all_memories
         .iter()
         .map(|m| {
@@ -368,8 +451,17 @@ pub fn recall_multidimensional(
             };
             score += text_score;
 
+            // v1.2: 被 supersede 的记忆确定性降权
+            let superseded_note = superseded.get(&m.id.to_string()).map(|sid| {
+                score *= SUPERSEDED_DISCOUNT;
+                format!("已被 {} 取代(×{})", &sid[..sid.len().min(8)], SUPERSEDED_DISCOUNT)
+            });
+
             // why: LLM 可读的召回原因
             let mut reasons: Vec<String> = Vec::new();
+            if let Some(note) = superseded_note {
+                reasons.push(note);
+            }
             if time_score > 0.5 {
                 reasons.push(format!("时间距离近(分:{:.1})", time_score));
             }
@@ -470,9 +562,13 @@ pub fn recall_multidimensional(
     let recalled_ids: Vec<String> = window.iter().map(|m| m.id.to_string()).collect();
     store.boost_energy(&recalled_ids, RECONSOLIDATION_BOOST);
 
-    // 从 cache 重读 boosted values
-    let id_set: HashSet<String> = recalled_ids.into_iter().collect();
+    // 从 cache 重读 boosted values（v1.2：按时间序重建，不再用 HashSet 迭代序）
+    let mut id_set: Vec<String> = recalled_ids;
+    id_set.sort();
+    id_set.dedup();
     window = id_set.iter().filter_map(|id| store.get_cached(id)).collect();
+    sort_memories(&mut window, order);
+    recall_paths.push(format!("order: {} (按叙事时间，非相关性)", order.as_str()));
 
     // ── 构建评分明细 ──
     let window_ids: HashSet<String> = window.iter().map(|m| m.id.to_string()).collect();
@@ -507,10 +603,12 @@ pub fn recall_multidimensional(
 
     if window.is_empty() {
         recall_paths.push("result: empty after window expansion".into());
+        let mut scope: Vec<String> = context_set.into_iter().collect();
+        scope.sort(); // v1.2: 确定性
         return RecallWindow {
             memories: vec![],
             time_range: None,
-            space_scope: Some(context_set.into_iter().collect()),
+            space_scope: Some(scope),
             field_density: 0.0,
             emergent_associations: vec![],
             recall_paths,
@@ -534,14 +632,18 @@ pub fn recall_multidimensional(
     } else {
         None
     };
-    let space_scope: Vec<String> = window
+    let mut space_scope: Vec<String> = window
         .iter()
         .flat_map(|m| m.space.containers.clone())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
+    space_scope.sort(); // v1.2: 确定性
 
     recall_paths.push(format!("result: {} memories", window.len()));
+
+    // v1.2: 失效标注由调用方从 `Store::superseded_map()` 取（见 MemoryScore.why）
+    let _ = &superseded;
 
     RecallWindow {
         memories: window,
@@ -556,41 +658,66 @@ pub fn recall_multidimensional(
 
 // ── 锚点推导 ──
 
-/// 从匹配 containers 的最新记忆中推导叙事锚点时间
+/// 锚点来源（v1.2：让推导过程对 LLM 可见）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnchorSource {
+    /// 从匹配 containers 的叙事记忆推导
+    ContainerMatch,
+    /// 无匹配，退回到全部叙事记忆的最晚时间
+    NarrativeGlobal,
+    /// 库内没有可用的叙事记忆，退回墙上时钟（应显式告知调用方）
+    WallClockFallback,
+}
+
+impl AnchorSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AnchorSource::ContainerMatch => "叙事锚点·容器匹配",
+            AnchorSource::NarrativeGlobal => "叙事锚点·全库最晚（无容器匹配）",
+            AnchorSource::WallClockFallback => "⚠ 墙上时钟退回（库内无叙事记忆）",
+        }
+    }
+}
+
+/// 从匹配 containers 的最新**叙事**记忆推导锚点时间，并报告来源。
+///
+/// v1.2 起只考虑 `Memory::anchors_narrative_time()` 为真的记忆 —— 墙上时钟来源、
+/// supersession 声明、以及无叙事位置标记的约束层记忆都不再参与，避免把锚点
+/// 拉到故事时间线之外（v1.1 实测：某个 POV 的锚点被拉到第 1001 回）。
 ///
 /// 优先级:
-/// 1. 匹配 containers 的记忆中 absolute_ns 最大的（最近的叙事时间）
-/// 2. 如果没有匹配，取全部记忆中 absolute_ns 最大的
-/// 3. 如果 store 为空，回退到墙上时钟
-pub fn derive_narrative_anchor(store: &Store, containers: &[String]) -> i64 {
-    if containers.is_empty() {
-        // 无空间约束：取全部记忆中最新的叙事时间
-        let all = store.all();
-        if let Some(latest) = all.iter().map(|m| m.time.absolute_ns).max() {
-            return latest;
-        }
-        return chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-    }
-
-    // 有空间约束：取匹配 containers 的最近叙事时间
-    let matching: Vec<i64> = store
-        .all()
-        .into_iter()
-        .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
-        .map(|m| m.time.absolute_ns)
-        .collect();
-
-    if let Some(latest) = matching.iter().max() {
-        return *latest;
-    }
-
-    // 无匹配：回退到全部记忆
+/// 1. 匹配 containers 的叙事记忆中 absolute_ns 最大者
+/// 2. 无匹配 → 全部叙事记忆中最晚者
+/// 3. 库内没有叙事记忆 → 墙上时钟，并标记 [`AnchorSource::WallClockFallback`]
+pub fn derive_narrative_anchor_ex(store: &Store, containers: &[String]) -> (i64, AnchorSource) {
     let all = store.all();
-    if let Some(latest) = all.iter().map(|m| m.time.absolute_ns).max() {
-        return latest;
+    let candidates: Vec<&Memory> = all.iter().filter(|m| m.anchors_narrative_time()).collect();
+
+    if !containers.is_empty() {
+        let matched = candidates
+            .iter()
+            .filter(|m| m.space.containers.iter().any(|c| containers.contains(c)))
+            .filter_map(|m| candidates.iter().find(|x| x.id == m.id))
+            .map(|m| m.time.absolute_ns)
+            .max();
+        if let Some(ns) = matched {
+            return (ns, AnchorSource::ContainerMatch);
+        }
     }
 
-    chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0)
+    if let Some(ns) = candidates.iter().map(|m| m.time.absolute_ns).max() {
+        return (ns, AnchorSource::NarrativeGlobal);
+    }
+
+    (
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0),
+        AnchorSource::WallClockFallback,
+    )
+}
+
+/// 兼容包装：只要锚点值。
+pub fn derive_narrative_anchor(store: &Store, containers: &[String]) -> i64 {
+    derive_narrative_anchor_ex(store, containers).0
 }
 
 #[cfg(test)]
@@ -605,7 +732,7 @@ mod tests {
         (store, dir)
     }
 
-    fn make_memory(id: &str, time_ns: i64, containers: Vec<&str>, text: &str) -> Memory {
+    fn make_memory(_id: &str, time_ns: i64, containers: Vec<&str>, text: &str) -> Memory {
         let mut mem = Memory::from_text(text);
         mem.time.absolute_ns = time_ns;
         mem.time.era = "卷二_稷下之崩".into();

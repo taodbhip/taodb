@@ -172,7 +172,7 @@ taodb_memorize(text="Replaced mutex with atomic swap in token rotation",
 
 ### Writing & Docs
 ```
-taodb_stats → taodb_recent(1) → taodb_recall(within_days=5)
+taodb_stats → taodb_recent(1) → taodb_recall(containers=["chapter:12"], narrative_span_days=5)
 taodb_recall(containers=["chapter:12", "character:protagonist"])
 taodb_memorize(text="Ch12: protagonist discovers the guild emblem is a forgery",
   containers=["chapter:12", "character:protagonist", "plot:reveal"], energy_floor=0.0)

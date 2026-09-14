@@ -12,3 +12,6 @@ target.taodb
 *~
 .vscode/
 .idea/
+
+# WorkBuddy local session memory
+.workbuddy/

@@ -19,6 +19,8 @@ const TABLE_TIMELINE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("time
 /// 感官索引 — impression → ULID列表
 /// Proust: 感官触发召回 — "涩"激活所有共享涩感的记忆
 const TABLE_SENSE_INDEX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("sense_index");
+/// 失效指向索引 (v1.2) — key=被取代的记忆 id, value=supersession 记忆 id
+const TABLE_SUPERSESSION: TableDefinition<&[u8], &[u8]> = TableDefinition::new("supersession");
 
 pub struct Store {
     db: Database,
@@ -62,6 +64,7 @@ impl Store {
             txn.open_table(TABLE_MEMORIES)?;
             txn.open_table(TABLE_TIMELINE)?;
             txn.open_table(TABLE_SENSE_INDEX)?;
+            txn.open_table(TABLE_SUPERSESSION)?; // v1.2: 不存在则创建，老库自动升级
             txn.commit()?;
         }
         let store = Self {
@@ -473,39 +476,192 @@ impl Store {
         result
     }
 
-    /// 模糊匹配已有的 container（找语义最近的）
+    /// 重建感官索引（v1.2 backfill 用）
+    ///
+    /// v1.1 及更早写入的记忆可能带 `感官:` 容器却没有 `senses` 字段经过投影。
+    /// 本方法先清空 sense_index，再按当前 `senses` 字段全量重建。
+    /// 返回重建后索引到的记忆条数。
+    pub fn rebuild_sense_index(&self) -> Result<usize> {
+        let txn = self.db.begin_write()?;
+        let mut n = 0usize;
+        {
+            let mut si = txn.open_table(TABLE_SENSE_INDEX)?;
+            let keys: Vec<Vec<u8>> = si.iter()?.flatten().map(|(k, _)| k.value().to_vec()).collect();
+            for k in keys {
+                si.remove(k.as_slice())?;
+            }
+            let cache = self.cache.read();
+            for mem in cache.iter() {
+                if mem.senses.is_empty() {
+                    continue;
+                }
+                n += 1;
+                for sense in &mem.senses {
+                    let key = sense.impression.as_bytes();
+                    let mut existing: Vec<String> = if let Ok(Some(val)) = si.get(key) {
+                        bincode::deserialize(val.value()).unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let mem_id = mem.id.to_string();
+                    if !existing.contains(&mem_id) {
+                        existing.push(mem_id);
+                        si.insert(key, bincode::serialize(&existing)?.as_slice())?;
+                    }
+                }
+            }
+        }
+        txn.commit()?;
+        Ok(n)
+    }
+
+    /// 对库内全部记忆重跑结构化容器前缀投影，并把结果写回（v1.2 backfill）
+    ///
+    /// 返回 (处理的记忆数, 新增 senses 数, 新增 body sensations 数)。
+    pub fn backfill_structural_projection(&self) -> Result<(usize, usize, usize)> {
+        let mut processed = 0usize;
+        let mut senses_added = 0usize;
+        let mut body_added = 0usize;
+        let mut updated: Vec<Memory> = Vec::new();
+        {
+            let mut cache = self.cache.write();
+            for mem in cache.iter_mut() {
+                processed += 1;
+                let stats = crate::model::project_structural_containers(mem);
+                if stats.total() > 0 {
+                    senses_added += stats.senses;
+                    body_added += stats.body;
+                    updated.push(mem.clone());
+                }
+            }
+        }
+        if !updated.is_empty() {
+            let txn = self.db.begin_write()?;
+            {
+                let mut table = txn.open_table(TABLE_MEMORIES)?;
+                for mem in &updated {
+                    let raw = bincode::serialize(mem)?;
+                    let with_crc = crate::crc::encode_with_crc(&raw);
+                    table.insert(mem.id.to_string().as_bytes(), with_crc.as_slice())?;
+                }
+            }
+            txn.commit()?;
+        }
+        if senses_added > 0 {
+            self.rebuild_sense_index()?;
+        }
+        Ok((processed, senses_added, body_added))
+    }
+
+    /// 模糊匹配已有的 container（找语义最近的）— 写路径用，返回**单个**规范化结果。
+    /// 读路径请用 [`Store::resolve_containers`]（v1.2）。
     pub fn fuzzy_match_container(&self, target: &str) -> Option<String> {
+        self.matching_containers(target).into_iter().next()
+    }
+
+    /// 返回所有模糊命中的既有 container，按名称排序（确定性）。
+    ///
+    /// 匹配规则（自宽到严）：
+    /// 1. 精确同名
+    /// 2. 忽略大小写同名
+    /// 3. 同前缀 + 目标后缀被包含（如 `物件:筑` → `物件:筑弦`、`物件:筑/细弦`）
+    pub fn matching_containers(&self, target: &str) -> Vec<String> {
         let cache = self.cache.read();
         let target_lower = target.to_lowercase();
-        // 收集所有已知 container
-        let mut all_containers: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut all: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for mem in cache.iter() {
             for c in &mem.space.containers {
-                all_containers.insert(c.clone());
+                all.insert(c.as_str());
             }
         }
-        // 精确匹配
-        if all_containers.contains(target) {
-            return Some(target.to_string());
+        let mut out: Vec<String> = Vec::new();
+        // 1) 精确
+        if all.contains(target) {
+            out.push(target.to_string());
         }
-        // 忽略大小写匹配
-        for c in &all_containers {
-            if c.to_lowercase() == target_lower {
-                return Some(c.clone());
+        // 2) 忽略大小写
+        for c in &all {
+            if c.to_lowercase() == target_lower && *c != target {
+                out.push((*c).to_string());
             }
         }
-        // 前缀匹配（如 "人物:" 开头）
-        let prefix = if target.contains(':') {
-            target.split(':').next().unwrap_or("").to_string() + ":"
-        } else {
-            return None; // 无前缀，不做模糊匹配
+        // 3) 前缀 + 后缀包含
+        if let Some(colon) = target.find(':') {
+            let prefix = &target[..colon + 1];
+            let suffix = &target[colon + 1..];
+            if !suffix.is_empty() {
+                let suffix_lower = suffix.to_lowercase();
+                for c in &all {
+                    if c.starts_with(prefix) && c.to_lowercase().contains(&suffix_lower) && *c != target {
+                        out.push((*c).to_string());
+                    }
+                }
+            }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// 把查询容器扩展为「所有既有同族容器」的并集（v1.2 读路径规范化）。
+    ///
+    /// 自 v1.1 起写路径会做容器规范化（`物件:筑` → `物件:筑弦`），但读路径
+    /// 只做精确集合成员判断 —— 导致**同一个人写进去能自动纠正、读出来查不到**。
+    /// 本方法让读路径与写路径对齐：原容器始终保留，另外并入所有模糊命中项。
+    ///
+    /// 纯字符串操作，不做任何语义判断。
+    pub fn resolve_containers(&self, targets: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for t in targets {
+            out.push(t.clone());
+            out.extend(self.matching_containers(t));
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// 收集全部失效指向：返回 (被取代的记忆 id → 取代它的 supersession id)（v1.2）
+    ///
+    /// 失效关系存在独立索引表里，不写进 `Memory` 结构 —— bincode 是位置编码的，
+    /// 给 `Memory` 增字段会让既有 v1.1 数据库无法反序列化。独立表可随时新增，零迁移。
+    pub fn superseded_map(&self) -> std::collections::HashMap<String, String> {
+        let mut map = std::collections::HashMap::new();
+        let txn = match self.db.begin_read() {
+            Ok(t) => t,
+            Err(_) => return map,
         };
-        for c in &all_containers {
-            if c.starts_with(&prefix) && c.to_lowercase().contains(&target_lower[prefix.len()..]) {
-                return Some(c.clone());
+        let table = match txn.open_table(TABLE_SUPERSESSION) {
+            Ok(t) => t,
+            Err(_) => return map,
+        };
+        if let Ok(iter) = table.iter() {
+            for item in iter.flatten() {
+                if let (Ok(k), Ok(v)) = (std::str::from_utf8(item.0.value()), std::str::from_utf8(item.1.value())) {
+                    map.insert(k.to_string(), v.to_string());
+                }
             }
         }
-        None
+        map
+    }
+
+    /// 记录一条失效指向（v1.2）：target 被 supersession 取代
+    pub fn record_supersession(&self, target_id: &str, supersession_id: &str) -> Result<()> {
+        let txn = self.db.begin_write()?;
+        {
+            let mut table = txn.open_table(TABLE_SUPERSESSION)?;
+            table.insert(target_id.as_bytes(), supersession_id.as_bytes())?;
+        }
+        txn.commit()?;
+        Ok(())
+    }
+
+    /// 若该记忆已被取代，返回取代它的 supersession id（v1.2）
+    pub fn superseded_by(&self, memory_id: &str) -> Option<String> {
+        let txn = self.db.begin_read().ok()?;
+        let table = txn.open_table(TABLE_SUPERSESSION).ok()?;
+        let v = table.get(memory_id.as_bytes()).ok()??;
+        std::str::from_utf8(v.value()).ok().map(|s| s.to_string())
     }
 
     /// 从 containers 推导叙事时间
@@ -513,7 +669,7 @@ impl Store {
     pub fn derive_time_ns_from_containers(&self, containers: &[String]) -> Option<i64> {
         for c in containers {
             // 匹配 "第N回" 或 "第N回_XXX"
-            if let Some(n) = Self::parse_chapter_number(c) {
+            if let Some(n) = crate::model::parse_chapter_number(c) {
                 // time_ns(第N回) = BASE + (N-1) × 86400 × 10^9
                 let base: i64 = 1700000000000000000;
                 return Some(base + (n - 1) * 86400 * 1_000_000_000_i64);
@@ -564,6 +720,23 @@ impl Store {
                     }
                 }
             }
+            // v1.2: 清理失效索引中指向/来自该记忆的条目
+            if let Ok(mut st) = txn.open_table(TABLE_SUPERSESSION) {
+                let mut drop_keys: Vec<String> = Vec::new();
+                if let Ok(iter) = st.iter() {
+                    for item in iter.flatten() {
+                        let (k, v) = (item.0, item.1);
+                        let ks = std::str::from_utf8(k.value()).unwrap_or("");
+                        let vs = std::str::from_utf8(v.value()).unwrap_or("");
+                        if ks == memory_id || vs == memory_id {
+                            drop_keys.push(ks.to_string());
+                        }
+                    }
+                }
+                for k in drop_keys {
+                    let _ = st.remove(k.as_bytes());
+                }
+            }
             let mut cache = self.cache.write();
             cache.retain(|m| m.id.to_string() != memory_id);
         }
@@ -577,11 +750,7 @@ impl Store {
         {
             let mut table = txn.open_table(TABLE_MEMORIES)?;
             for mem in cache.iter_mut() {
-                let raw_energy = potential_energy(
-                    mem.time.absolute_ns,
-                    mem.emotion.iter().map(|e| e.intensity).fold(0.0_f32, f32::max),
-                    1.0,
-                );
+                let raw_energy = potential_energy(mem.time.absolute_ns, crate::model::decay_intensity(mem), 1.0);
                 // 取 max(formula, floor, current_boosted) 保留召回增强
                 mem.potential_energy = f32::max(raw_energy, f32::max(mem.energy_floor, mem.potential_energy));
                 let raw = bincode::serialize(&*mem)?;
@@ -603,7 +772,7 @@ impl Store {
                 let raw_energy = potential_energy_narrative(
                     anchor_ns,
                     mem.time.absolute_ns,
-                    mem.emotion.iter().map(|e| e.intensity).fold(0.0_f32, f32::max),
+                    crate::model::decay_intensity(mem),
                     1.0,
                 );
                 mem.potential_energy = f32::max(raw_energy, f32::max(mem.energy_floor, mem.potential_energy));
@@ -614,18 +783,5 @@ impl Store {
         }
         txn.commit()?;
         Ok(())
-    }
-
-    /// 从 container 字符串解析章回编号
-    /// 匹配 "第148回"、"第148回_无声张嘴" 等模式
-    fn parse_chapter_number(s: &str) -> Option<i64> {
-        let after_di = s.find('第')?;
-        let num_start = after_di + '第'.len_utf8();
-        let rest = &s[num_start..];
-        let num_end = rest.find(|c: char| !c.is_ascii_digit())?;
-        let num_str = &rest[..num_end];
-        let n: i64 = num_str.parse().ok()?;
-        let after_num = &rest[num_end..];
-        if after_num.starts_with('回') { Some(n) } else { None }
     }
 }

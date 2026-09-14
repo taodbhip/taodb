@@ -12,8 +12,9 @@ pub mod tenant;
 
 pub use model::*;
 pub use recall::{
-    derive_narrative_anchor, recall_multidimensional, recall_window, recall_window_with_days,
-    recall_window_with_options,
+    AnchorSource, SUPERSEDED_DISCOUNT, derive_narrative_anchor, derive_narrative_anchor_ex, recall_constraints,
+    recall_constraints_with_meta, recall_multidimensional, recall_multidimensional_ordered, recall_narrative,
+    recall_sensory, recall_window, recall_window_with_days, recall_window_with_options,
 };
 pub use store::Store;
 pub use tenant::{ProjectConfig, Tenant, TenantManager, UserConfig};

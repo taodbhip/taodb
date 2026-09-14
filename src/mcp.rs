@@ -92,19 +92,21 @@ impl TaodbMcp {
             ),
             Tool::new(
                 "taodb_recall",
-                "Multi-dimensional spatiotemporal recall. containers=['<spatial tags>'] for spatial filtering, narrative_span_days=5 for near-current context, min_energy=0.3 for permanent knowledge. dimensions=['天','地','人','物','道'] to activate specific axes with weighted scoring. Anchor time derived from latest matching memory — NOT wall clock. Returns per-memory 'why' and 'score' fields.",
+                "Multi-dimensional spatiotemporal recall. containers=['<spatial tags>'] for spatial filtering (containers are auto-expanded to all sibling variants — '物件:筑' also matches '物件:筑弦'), narrative_span_days=5 for near-current context, min_energy=0.3 for permanent knowledge. dimensions=['天','地','人','物','道'] to activate specific axes. order='chronological' (default, 顺序即因果) | 'recent_first'. Anchor time is derived from narrative-time memories only — wall-clock memories (world docs, legacy supersessions) never pull the anchor. Returns per-memory 'why', 'score', and 'superseded_by'.",
                 schema(json!({"type":"object","properties":{
                     "query":{"type":"string"},
                     "containers":{"type":"array","items":{"type":"string"}},
                     "narrative_span_days":{"type":"integer"},
+                    "within_days":{"type":"integer","description":"Deprecated alias of narrative_span_days"},
                     "min_energy":{"type":"number"},
                     "top_k":{"type":"integer"},
-                    "dimensions":{"type":"array","items":{"type":"string"}}
+                    "dimensions":{"type":"array","items":{"type":"string"}},
+                    "order":{"type":"string","enum":["chronological","recent_first"]}
                 },"required":["query"]})),
             ),
             Tool::new(
                 "taodb_memorize",
-                "Store a memory with multi-dimensional anchors. Use AFTER completing work. time_ns is auto-derived from containers matching time patterns. containers for spatial tags. energy_floor=0.7 for permanent knowledge, 0.5 for semi-permanent, 0.0 for ordinary context. Optional dimensional anchors: era, relative_time, body_state (JSON), emotional_mark (JSON), potential_field (JSON), topology (JSON). Returns warnings and suggestions when key fields are missing.",
+                "Store a memory with multi-dimensional anchors. Use AFTER completing work. time_ns is auto-derived from containers matching time patterns. containers for spatial tags. energy_floor=0.7 for permanent knowledge, 0.5 for semi-permanent, 0.0 for ordinary context. Optional dimensional anchors: era, relative_time, body_state (JSON), emotional_mark (JSON), potential_field (JSON), topology (JSON). Two structural container prefixes are auto-projected into fields: '感官:<词>' -> senses (activates taodb_recall_sensory), '身体标记:<词>' -> body_state.sensations (activates the '人' axis). Returns warnings and suggestions when key fields are missing.",
                 schema(json!({"type":"object","properties":{
                     "text":{"type":"string"},
                     "time_ns":{"type":"integer"},
@@ -115,7 +117,8 @@ impl TaodbMcp {
                     "body_state":{"type":"string"},
                     "emotional_mark":{"type":"string"},
                     "potential_field":{"type":"string"},
-                    "topology":{"type":"string"}
+                    "topology":{"type":"string"},
+                    "senses":{"type":"array","items":{"type":"string"}}
                 },"required":["text"]})),
             ),
             Tool::new(
@@ -139,17 +142,29 @@ impl TaodbMcp {
             // ── v2: 三层召回 ──
             Tool::new(
                 "taodb_recall_constraints",
-                "Recall ALL constraint-layer memories (energy_floor>=0.5). Call at session START to load world rules, character perception frameworks, and object chains into LLM context. These memories never decay — they are the world model. Returns flat list sorted by energy_floor DESC.",
+                "Recall ALL constraint-layer memories (energy_floor>=0.5). Call at session START to load world rules, character perception frameworks, and object chains into LLM context. These memories never decay — they are the world model. Returns a flat list sorted by energy_floor DESC, plus `total` / `truncated` so silent truncation is visible (v1.2). Supersession records are NOT included (use taodb_recall for those).",
                 schema(
                     json!({"type":"object","properties":{"min_floor":{"type":"number"},"top_k":{"type":"integer"}}}),
                 ),
             ),
             Tool::new(
                 "taodb_recall_sensory",
-                "Sensory-triggered recall (Proust: involuntary memory). Input sensory impressions like ['涩','凉','颤'] and TaoDB returns ALL memories sharing those senses — regardless of character, scene, or time. Senses are cross-container, cross-temporal index keys. Use when writing encounters a sensory state and needs related memories to surface naturally.",
+                "Sensory-triggered recall (Proust: involuntary memory). Input sensory impressions like ['涩','凉','颤'] and TaoDB returns ALL memories sharing those senses — regardless of character, scene, or time. Senses are cross-container, cross-temporal index keys. Note (v1.2): memories written with a '感官:<词>' container are auto-projected into the sense index, so this call also finds them.",
                 schema(
                     json!({"type":"object","properties":{"senses":{"type":"array","items":{"type":"string"}},"top_k":{"type":"integer"},"narrative_span_days":{"type":"integer"}},"required":["senses"]}),
                 ),
+            ),
+            Tool::new(
+                "taodb_recall_narrative",
+                "Narrative-layer recall with structured filters (v1.2, new). Use when you need 'everything about X in this scene / for these characters / involving these objects' rather than a free-form recall. persons/locations/objects are intersected across types and unioned within a type. Constraints are excluded (use taodb_recall_constraints). Returns chronological order.",
+                schema(json!({"type":"object","properties":{
+                    "persons":{"type":"array","items":{"type":"string"}},
+                    "locations":{"type":"array","items":{"type":"string"}},
+                    "objects":{"type":"array","items":{"type":"string"}},
+                    "narrative_span_days":{"type":"integer"},
+                    "top_k":{"type":"integer"},
+                    "dimensions":{"type":"array","items":{"type":"string"}}
+                }})),
             ),
         ]
     }
@@ -185,21 +200,29 @@ impl TaodbMcp {
                 let mut suggestions: Vec<String> = Vec::new();
 
                 // ── 天: 时间维度 ──
+                // v1.2: 同时标记时间来源（precision）—— 只有 narrative 来源参与锚点推导
                 if let Some(t) = args.get("time_ns").and_then(|v| v.as_i64()) {
                     mem.time.absolute_ns = t;
+                    mem.time.precision = crate::model::PRECISION_NARRATIVE.into();
                 } else {
                     // 尝试从 containers 自动推导 time_ns
-                    if let Some(cs) = args.get("containers").and_then(|v| v.as_array()) {
-                        let container_strs: Vec<String> =
-                            cs.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect();
-                        if let Some(derived_ns) = self.store.derive_time_ns_from_containers(&container_strs) {
+                    let container_strs: Vec<String> = args
+                        .get("containers")
+                        .and_then(|v| v.as_array())
+                        .map(|cs| cs.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
+                        .unwrap_or_default();
+                    match self.store.derive_time_ns_from_containers(&container_strs) {
+                        Some(derived_ns) => {
                             mem.time.absolute_ns = derived_ns;
+                            mem.time.precision = crate::model::PRECISION_NARRATIVE.into();
                             suggestions.push(format!("time_ns 已从 containers 自动推导: {}", derived_ns));
-                        } else {
-                            warnings.push("time_ns 未设置，使用墙上时钟时间戳。如有叙事时间请传入 time_ns。".into());
                         }
-                    } else {
-                        warnings.push("time_ns 未设置，使用墙上时钟时间戳。如有叙事时间请传入 time_ns。".into());
+                        None => {
+                            mem.time.precision = crate::model::PRECISION_WALLCLOCK.into();
+                            warnings.push(
+                                "time_ns 未设置，落墙上时钟（precision=wallclock）。该记忆不参与叙事锚点推导；如有叙事时间请传入 time_ns 或使用 '第N回' 风格容器。".into(),
+                            );
+                        }
                     }
                 }
                 if let Some(era) = args.get("era").and_then(|v| v.as_str()) {
@@ -295,6 +318,35 @@ impl TaodbMcp {
                     }
                 }
 
+                // ── v1.2: 结构化容器前缀 → 字段投影 ──
+                //
+                // 让容器通道（走 `地` 维度）与字段通道（senses → sense_index →
+                // recall_sensory；body_state.sensations → `人` 维度）互通。
+                // 纯字符串复制，零语义判断；显式传入的字段优先。
+                let projection = crate::model::project_structural_containers(&mut mem);
+                if projection.senses > 0 {
+                    suggestions.push(format!(
+                        "{} 个 '{}' 容器已投影为 senses 字段（激活 taodb_recall_sensory）",
+                        projection.senses,
+                        crate::model::SENSE_CONTAINER_PREFIX
+                    ));
+                }
+                if projection.body > 0 {
+                    suggestions.push(format!(
+                        "{} 个 '{}' 容器已投影为 body_state.sensations（激活'人'维度）",
+                        projection.body,
+                        crate::model::BODY_CONTAINER_PREFIX
+                    ));
+                }
+
+                // ── v1.2: 衰减强度兜底提示 ──
+                if mem.emotion.is_empty() {
+                    warnings.push(format!(
+                        "未设 emotional_mark：衰减将使用默认强度 {}。设 emotional_mark 可让本条记忆在能量排序中获得真实区分度。",
+                        crate::model::DECAY_BASE_DEFAULT
+                    ));
+                }
+
                 if mem.potential_energy < mem.energy_floor {
                     mem.potential_energy = mem.energy_floor;
                 }
@@ -306,7 +358,10 @@ impl TaodbMcp {
                             "memory_id": mem.id.to_string(),
                             "energy_floor": mem.energy_floor,
                             "time_ns": mem.time.absolute_ns,
+                            "time_precision": mem.time.precision,
                             "containers": mem.space.containers,
+                            "senses_count": mem.senses.len(),
+                            "body_sensations": mem.bodies.first().map(|b| b.sensations.len()).unwrap_or(0),
                         });
                         if !warnings.is_empty() {
                             resp["warnings"] = json!(warnings);
@@ -322,10 +377,18 @@ impl TaodbMcp {
             "taodb_recall" => {
                 let query_text = Self::s(&args, "query").to_string();
                 let containers = Self::str_list(&args, "containers");
-                let narrative_span_days = Self::n_i64(&args, "narrative_span_days", 3650);
+                // v1.2: `within_days` 作为 `narrative_span_days` 的兼容别名
+                //       （v1.1 的 instructions 模板与部分文档只教了 within_days，
+                //        但 MCP schema 只有 narrative_span_days —— 参数被静默忽略）
+                let narrative_span_days = args
+                    .get("narrative_span_days")
+                    .and_then(|v| v.as_i64())
+                    .or_else(|| args.get("within_days").and_then(|v| v.as_i64()))
+                    .unwrap_or(3650);
                 let min_energy = Self::n_f32(&args, "min_energy", 0.0);
                 let top_k = Self::n(&args, "top_k", 10);
                 let dimensions = Self::str_list(&args, "dimensions");
+                let order = crate::model::Order::parse(Self::s(&args, "order"));
 
                 // ── 构建 context_space 从 containers（核心修复） ──
                 let context_space = SpatialCoord {
@@ -334,11 +397,11 @@ impl TaodbMcp {
                 };
 
                 // ── context_time 从数据内部推导（不再用墙上时钟） ──
-                let anchor_ns = crate::recall::derive_narrative_anchor(&self.store, &containers);
+                let (anchor_ns, anchor_src) = crate::recall::derive_narrative_anchor_ex(&self.store, &containers);
                 let context_time = TimeStamp {
                     absolute_ns: anchor_ns,
                     era: "叙事".into(),
-                    precision: "回".into(),
+                    precision: crate::model::PRECISION_CONTEXT.into(),
                     ..Default::default()
                 };
 
@@ -360,15 +423,17 @@ impl TaodbMcp {
                     dimensions
                 };
 
-                let window = crate::recall::recall_multidimensional(
+                let window = crate::recall::recall_multidimensional_ordered(
                     &self.store,
                     &query,
                     top_k,
                     narrative_span_days,
                     min_energy,
                     &active_dims,
+                    order,
                 );
 
+                let superseded = self.store.superseded_map();
                 let memories: Vec<Value> = window
                     .memories
                     .iter()
@@ -392,6 +457,7 @@ impl TaodbMcp {
                             "has_potential": !m.potential.is_empty(),
                             "score": score_info.map(|s| s.total_score).unwrap_or(0.0),
                             "why": score_info.map(|s| s.why.clone()).unwrap_or_default(),
+                            "superseded_by": superseded.get(&m.id.to_string()),
                         })
                     })
                     .collect();
@@ -400,6 +466,9 @@ impl TaodbMcp {
                     "memories": memories,
                     "count": memories.len(),
                     "anchor_ns": anchor_ns,
+                    "anchor_source": anchor_src.as_str(),
+                    "order": order.as_str(),
+                    "days": narrative_span_days,
                     "dimensions_used": active_dims,
                     "recall_paths": window.recall_paths,
                     "scoring_breakdown": window.scoring_breakdown.iter().map(|s| json!({
@@ -456,16 +525,19 @@ impl TaodbMcp {
                     .join("; ");
                 let mut supersession_containers: Vec<String> = vec!["__supersession__".to_string()];
                 supersession_containers.extend(original.space.containers.iter().cloned());
-                let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                let target_ulid = target_id.parse::<ulid::Ulid>().ok();
+                // v1.2: 继承原记忆的叙事时间，不再写墙上时钟。
+                //       v1.1 的 Utc::now() + 复制原容器会把该容器的锚点拉到未来
+                //       （实测：某 POV 的锚点被拉到第 1001 回，叙事窗口整个失效）。
                 let supersession = Memory {
                     id: ulid::Ulid::new(),
                     time: TimeStamp {
-                        absolute_ns: now_ns,
-                        era: "现代".into(),
-                        relative: vec![],
-                        cycle: None,
-                        subjective: None,
-                        precision: "秒".into(),
+                        absolute_ns: original.time.absolute_ns,
+                        era: original.time.era.clone(),
+                        relative: original.time.relative.clone(),
+                        cycle: original.time.cycle.clone(),
+                        subjective: original.time.subjective.clone(),
+                        precision: original.time.precision.clone(),
                     },
                     space: SpatialCoord {
                         containers: supersession_containers,
@@ -476,10 +548,7 @@ impl TaodbMcp {
                     },
                     events: vec![crate::model::Event {
                         time_offset_ns: 0,
-                        what: format!(
-                            "[SUPERSEDED {}] {} | REASON: {}",
-                            target_id, original_text, reason
-                        ),
+                        what: format!("[SUPERSEDED {}] {} | REASON: {}", target_id, original_text, reason),
                         who: None,
                         to: None,
                         with: None,
@@ -488,21 +557,33 @@ impl TaodbMcp {
                     bodies: vec![],
                     emotion: vec![],
                     potential: vec![],
-                    potential_energy: 0.7,
-                    energy_floor: 0.7, // 永久：supersession 是结构事实
-                    memory_type: crate::model::MemoryType::Constraint,
+                    potential_energy: 0.3,
+                    energy_floor: 0.3, // v1.2: 失效声明不是世界模型，不进约束层
+                    memory_type: crate::model::MemoryType::Supersession,
                     chapter_index: String::new(),
                     senses: vec![],
                 };
-                match self.store.put(&supersession) {
+                // v1.2: 失效关系写入独立索引表（不进 Memory 结构，避免破坏老库反序列化）
+                if let Err(e) = self.store.put(&supersession) {
+                    return err(&e.to_string());
+                }
+                if let Some(t) = target_ulid
+                    && let Err(e) = self
+                        .store
+                        .record_supersession(&t.to_string(), &supersession.id.to_string())
+                {
+                    return err(&e.to_string());
+                }
+                match Ok::<(), anyhow::Error>(()) {
                     Ok(()) => ok(json!({
                         "ok": true,
                         "supersession_id": supersession.id.to_string(),
                         "supersedes": target_id,
                         "reason": reason,
                         "original_preserved": true,
-                        "energy_floor": 0.7,
-                        "note": "Original memory kept as history. Supersession event is permanent (energy_floor=0.7). Future recalls will surface both — let the LLM judge."
+                        "energy_floor": 0.3,
+                        "time_inherited_ns": supersession.time.absolute_ns,
+                        "note": "v1.2: 失效关系升级为结构化字段 `supersedes`。原记忆保留为历史；未来召回时被取代的记忆按 SUPERSEDED_DISCOUNT 确定性降权（不再要求 LLM 自行判断）。Supersession 记忆不进约束层，也不参与叙事锚点推导。"
                     })),
                     Err(e) => err(&e.to_string()),
                 }
@@ -535,6 +616,21 @@ impl TaodbMcp {
                     })
                     .collect();
                 let recent_containers = self.store.recent_containers(10);
+                // v1.2: 结构化字段填充率自检 —— 让"某些通道没在用"可见
+                let all = self.store.all();
+                let total = all.len().max(1);
+                let fill = |f: &dyn Fn(&Memory) -> bool| -> String {
+                    let n = all.iter().filter(|m| f(m)).count();
+                    format!("{}/{} ({}%)", n, all.len(), n * 100 / total)
+                };
+                let senses_fill = fill(&|m: &Memory| !m.senses.is_empty());
+                let body_fill = fill(&|m: &Memory| m.bodies.iter().any(|b| !b.sensations.is_empty()));
+                let emotion_fill = fill(&|m: &Memory| !m.emotion.is_empty());
+                let wallclock = all
+                    .iter()
+                    .filter(|m| m.time.precision == crate::model::PRECISION_WALLCLOCK)
+                    .count();
+                let label = |name: &str, v: &str| format!("{name}: {v}");
                 ok(json!({
                     "memory_count": count,
                     "user_id": self.user_id,
@@ -543,6 +639,17 @@ impl TaodbMcp {
                     "time_range": time_range,
                     "energy_floor_distribution": ef_dist,
                     "recent_containers": recent_containers,
+                    "structured_field_fill": [
+                        label("senses", &senses_fill),
+                        label("body_state.sensations", &body_fill),
+                        label("emotional_mark", &emotion_fill),
+                    ],
+                    "wallclock_timed_count": wallclock,
+                    "hint": if !all.is_empty() && all.iter().filter(|m| !m.senses.is_empty()).count() == 0 {
+                        "senses 填充率为 0：taodb_recall_sensory 会恒返回空。用 '感官:<词>' 容器或 senses 参数写入（v1.2 起容器会自动投影）。"
+                    } else {
+                        ""
+                    },
                 }))
             }
             "taodb_decay" => {
@@ -556,12 +663,14 @@ impl TaodbMcp {
             "taodb_recall_constraints" => {
                 let req = crate::model::ConstraintRecallRequest {
                     min_floor: Self::n_f32(&args, "min_floor", 0.5),
-                    top_k: Self::n(&args, "top_k", 50),
+                    top_k: Self::n(&args, "top_k", 64),
                 };
-                let memories = crate::recall::recall_constraints(&self.store, &req);
-                let count = memories.len();
-                let subset: Vec<serde_json::Value> = memories
-                    .into_iter()
+                // v1.2: 返回截断元信息，不再静默丢弃
+                let result = crate::recall::recall_constraints_with_meta(&self.store, &req);
+                let count = result.memories.len();
+                let subset: Vec<serde_json::Value> = result
+                    .memories
+                    .iter()
                     .map(|m| {
                         json!({
                             "id": m.id.to_string(),
@@ -572,7 +681,64 @@ impl TaodbMcp {
                         })
                     })
                     .collect();
-                ok(json!({"count":count,"memories":subset}))
+                let mut resp = json!({
+                    "count": count,
+                    "total": result.total,
+                    "top_k": result.top_k,
+                    "truncated": result.truncated,
+                    "memories": subset,
+                });
+                if result.truncated {
+                    resp["warning"] = json!(format!(
+                        "约束层共 {} 条，本次返回 {} 条（top_k={}），已有 {} 条被截断。请提高 top_k 或对约束分层分级。",
+                        result.total,
+                        count,
+                        result.top_k,
+                        result.total - count
+                    ));
+                }
+                ok(resp)
+            }
+            "taodb_recall_narrative" => {
+                // v1.2: 叙事时空层召回接入 MCP。此前 `recall_narrative` 只在 HTTP
+                //       `/v1/recall/narrative` 暴露，MCP 侧拿不到 —— 而它是唯一支持
+                //       persons/locations/objects 结构化过滤的入口。
+                let req = crate::model::NarrativeRecallRequest {
+                    persons: Self::str_list(&args, "persons"),
+                    locations: Self::str_list(&args, "locations"),
+                    objects: Self::str_list(&args, "objects"),
+                    narrative_span_days: Self::n_i64(&args, "narrative_span_days", 30),
+                    chapter_span: 0,
+                    top_k: Self::n(&args, "top_k", 10),
+                    dimensions: Self::str_list(&args, "dimensions"),
+                };
+                let window = crate::recall::recall_narrative(&self.store, &req);
+                let memories: Vec<Value> = window
+                    .memories
+                    .iter()
+                    .map(|m| {
+                        json!({
+                            "id": m.id.to_string(),
+                            "text": m.events.first().map(|e| e.what.as_str()).unwrap_or(""),
+                            "time_ns": m.time.absolute_ns,
+                            "energy": m.potential_energy,
+                            "energy_floor": m.energy_floor,
+                            "senses": m.senses.iter().map(|s| s.impression.as_str()).collect::<Vec<_>>(),
+                            "containers": m.space.containers,
+                        })
+                    })
+                    .collect();
+                ok(json!({
+                    "memories": memories,
+                    "count": memories.len(),
+                    "filter": {
+                        "persons": req.persons,
+                        "locations": req.locations,
+                        "objects": req.objects,
+                        "narrative_span_days": req.narrative_span_days,
+                    },
+                    "recall_paths": window.recall_paths,
+                }))
             }
             "taodb_recall_sensory" => {
                 let senses: Vec<String> = Self::str_list(&args, "senses");

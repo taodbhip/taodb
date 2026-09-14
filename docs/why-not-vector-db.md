@@ -68,7 +68,7 @@ Typical `pgvector` / `qdrant` / `chroma` top-5:
 
 ### What taoDB returns
 
-Query: `recall(containers=["feature:auth"], within_days=14)` → time + container filter over raw memories.
+Query: `recall(containers=["feature:auth"], narrative_span_days=14)` → time + container filter over raw memories.
 
 1. ✓ _Fixed the token-rotation race condition by switching from `Mutex<Vec<Token>>` to `AtomicU64` compare-and-swap. The mutex deadlocked under contention._
 2. (other auth-module memories from the window)
@@ -109,7 +109,7 @@ Recall is a multi-dimensional filter over these fields:
 
 ```python
 # Find recent work in this container
-taodb_recall(containers=["feature:auth"], within_days=14)
+taodb_recall(containers=["feature:auth"], narrative_span_days=14)   # within_days also accepted
 
 # Find permanent project rules
 taodb_recall(min_energy=0.5)

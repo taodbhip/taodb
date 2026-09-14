@@ -95,7 +95,7 @@ taodb_memorize({
 Session start:
   taodb_stats     → "224 memories, container_distribution: module:auth(12), chapter(150)..."
   taodb_recent(1) → "Last memory: Fixed token rotation race condition in auth.rs"
-  taodb_recall(within_days=5)  → recent context
+  taodb_recall(containers=["<current tags>"], narrative_span_days=5)  → recent context
   taodb_recall(min_energy=0.3) → permanent knowledge
 ```
 
@@ -109,10 +109,10 @@ Example for a coding project:
 ## Session Startup
 1. taodb_stats
 2. If count=0: prompt to import ARCHITECTURE.md, README files, key docs
-3. If count>0: taodb_recent(1) → taodb_recall(modules=['current feature'], within_days=14)
+3. If count>0: taodb_recent(1) → taodb_recall(containers=['feature:x'], narrative_span_days=14)
 
 ## Before Coding
-taodb_recall(modules=['affected module'], within_days=30)
+taodb_recall(containers=['module:x'], narrative_span_days=30)
 taodb_recall(modules=['architecture'], min_energy=0.5)
 
 ## After Coding

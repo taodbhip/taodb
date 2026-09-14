@@ -155,9 +155,9 @@ fn test_min_energy_filters_final_window() {
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let day = 86400 * 1_000_000_000_i64;
 
-    let m_low = make_memory_with_emotion("low", now - 1 * day, 0.1, 0.0);
-    let m_mid = make_memory_with_emotion("mid", now - 1 * day, 0.5, 0.0);
-    let m_high = make_memory_with_emotion("high", now - 1 * day, 0.9, 0.0);
+    let m_low = make_memory_with_emotion("low", now - day, 0.1, 0.0);
+    let m_mid = make_memory_with_emotion("mid", now - day, 0.5, 0.0);
+    let m_high = make_memory_with_emotion("high", now - day, 0.9, 0.0);
     store.put(&m_low).unwrap();
     store.put(&m_mid).unwrap();
     store.put(&m_high).unwrap();

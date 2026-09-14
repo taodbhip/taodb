@@ -1,7 +1,6 @@
 //! TaoDB v2 深度边界测试
 //! 覆盖 v2_three_layer 未覆盖的边界场景
 
-use std::collections::HashSet;
 use taodb::model::{ConstraintRecallRequest, NarrativeRecallRequest, SensoryRecallRequest};
 use taodb::recall::{recall_constraints, recall_narrative, recall_sensory};
 use taodb::store::Store;
@@ -408,8 +407,6 @@ fn deep_12_http_api_response_shapes() {
     assert!(api_src.contains("fn handle_recall_narrative"), "缺少 handler");
 
     // 验证 responses are pruned (not raw Memory)
-    let has_full_memory_in_response = api_src.contains("\"memories\": memories")  // raw Memory dump
-        || api_src.contains("\"memories\":memories"); // variable name dump
     // HTTP handlers should NOT dump raw Memory
     let constraints_handler = api_src.find("fn handle_recall_constraints").unwrap();
     let constraints_end = api_src[constraints_handler..]

@@ -20,7 +20,7 @@ agent 应按以下顺序启动：
    如果 count > 0: 继续
 3. taodb_recent(n=1) — 找到上次写到哪了
 4. taodb_recall_constraints() — 加载永久规则到上下文
-5. taodb_recall(within_days=5, top_k=10) — 近期上下文
+5. taodb_recall(containers=["<你要看的容器>"], narrative_span_days=5, top_k=10) — 近期上下文
 6. taodb_recall(min_energy=0.3, top_k=5) — 永久知识
 ```
 

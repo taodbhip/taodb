@@ -482,16 +482,17 @@ async fn handle_supersede(
             .join("; ");
         let mut containers: Vec<String> = vec!["__supersession__".to_string()];
         containers.extend(original.space.containers.iter().cloned());
-        let now_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        // v1.2: 继承原记忆的叙事时间（不再写墙上时钟），并把失效关系结构化。
+        let target_ulid = memory_id.parse::<ulid::Ulid>().ok();
         let supersession = Memory {
             id: ulid::Ulid::new(),
             time: TimeStamp {
-                absolute_ns: now_ns,
-                era: "现代".into(),
-                relative: vec![],
-                cycle: None,
-                subjective: None,
-                precision: "秒".into(),
+                absolute_ns: original.time.absolute_ns,
+                era: original.time.era.clone(),
+                relative: original.time.relative.clone(),
+                cycle: original.time.cycle.clone(),
+                subjective: original.time.subjective.clone(),
+                precision: original.time.precision.clone(),
             },
             space: SpatialCoord {
                 containers,
@@ -502,10 +503,7 @@ async fn handle_supersede(
             },
             events: vec![Event {
                 time_offset_ns: 0,
-                what: format!(
-                    "[SUPERSEDED {}] {} | REASON: {}",
-                    memory_id, original_text, body.reason
-                ),
+                what: format!("[SUPERSEDED {}] {} | REASON: {}", memory_id, original_text, body.reason),
                 who: None,
                 to: None,
                 with: None,
@@ -514,13 +512,17 @@ async fn handle_supersede(
             bodies: vec![],
             emotion: vec![],
             potential: vec![],
-            potential_energy: 0.7,
-            energy_floor: 0.7,
-            memory_type: MemoryType::Constraint,
+            potential_energy: 0.3,
+            energy_floor: 0.3,
+            memory_type: MemoryType::Supersession,
             chapter_index: String::new(),
             senses: vec![],
         };
         store.put(&supersession)?;
+        // v1.2: 失效关系写入独立索引表
+        if let Some(t) = target_ulid {
+            store.record_supersession(&t.to_string(), &supersession.id.to_string())?;
+        }
         Ok(serde_json::json!({
             "ok": true,
             "supersession_id": supersession.id.to_string(),

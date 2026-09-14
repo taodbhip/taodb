@@ -88,10 +88,10 @@ fn a02_is_constraint_explicit_type() {
 
 #[test]
 fn a03_constraint_request_default() {
-    // [OK] ConstraintRecallRequest::default() = { min_floor: 0.5, top_k: 50 }
+    // v1.2: top_k 由 50 提到 64 —— v1.1 在真实语料上 54 条约束会被静默截断 4 条。
     let req = ConstraintRecallRequest::default();
     assert_eq!(req.min_floor, 0.5);
-    assert_eq!(req.top_k, 50);
+    assert_eq!(req.top_k, 64);
 }
 
 #[test]
@@ -1069,7 +1069,7 @@ fn i02_bulk_500_memories_recall() {
     let result = recall_sensory(&store, &req);
     // 100 条涩感（500/5）
     assert!(result.len() <= 10, "top_k=10 必须硬限制");
-    assert!(result.len() > 0, "应至少召回 1 条涩感");
+    assert!(!result.is_empty(), "应至少召回 1 条涩感");
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1133,7 +1133,7 @@ fn j02_sensory_recall_after_store_put() {
     // 模拟 LLM 按新 schema 传 senses array of string 的内部处理路径
     // MCP 当前实现的处理方式（修复前）：as_str() 读不到 array → senses 留空
     // 修复后应该构造 SenseAnchor 写入
-    let llm_input_senses = vec!["涩", "凉"];
+    let llm_input_senses = ["涩", "凉"];
     let mut mem = Memory::from_text("喉咙发涩");
     mem.time.absolute_ns = t;
     mem.space.containers = vec!["人物:桑安歌".into()];

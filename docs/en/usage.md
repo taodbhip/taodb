@@ -20,7 +20,7 @@ The agent should always start with this sequence:
    If count > 0: proceed
 3. taodb_recent(n=1) — find last position
 4. taodb_recall_constraints() — load permanent rules into context
-5. taodb_recall(within_days=5, top_k=10) — recent context
+5. taodb_recall(containers=["<tags>"], narrative_span_days=5, top_k=10) — recent context
 6. taodb_recall(min_energy=0.3, top_k=5) — permanent knowledge
 ```
 

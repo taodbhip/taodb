@@ -95,7 +95,7 @@ taodb_memorize({
 会话开始:
   taodb_stats     → "224 条记忆, container_distribution: module:auth(12), chapter(150)..."
   taodb_recent(1) → "最新记忆: 修复了 auth.rs 里的 token rotation 竞态条件"
-  taodb_recall(within_days=5)  → 近期上下文
+  taodb_recall(containers=["<当前上下文标签>"], narrative_span_days=5)  → 近期上下文
   taodb_recall(min_energy=0.3) → 永久知识
 ```
 
@@ -107,7 +107,7 @@ taodb_memorize({
 
 ```markdown
 ## 写前
-taodb_recall(query="<本回POV人物>", within_days=5, top_k=10)
+taodb_recall(containers=["人物:<POV>"], narrative_span_days=5, top_k=10)
 taodb_recall(query="<涉及的世界设定>", min_energy=0.3, top_k=5)
 
 ## 写后（每回落盘）
@@ -120,7 +120,7 @@ Vibe coding 示例：
 
 ```markdown
 ## 写代码前
-taodb_recall(containers=["<相关模块>"], within_days=30, dimensions=["天","地"])
+taodb_recall(containers=["<相关模块>"], narrative_span_days=30, dimensions=["天","地"])
 taodb_recall(query="<架构决策>", min_energy=0.5, dimensions=["道"])
 
 ## 写代码后（重要决策）
