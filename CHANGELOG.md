@@ -2,6 +2,29 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.20.1] - 2026-09-15
+
+**主题：修 Rust 1.98 新增 lint 导致的 CI 失败。**
+
+### Fixed
+
+- **`cargo clippy --all-features --all-targets -- -D warnings` 在 Rust 1.98 下失败。**
+  CI 使用 `dtolnay/rust-toolchain@stable`（滚动到最新的 1.98.1），带来了 1.97/1.98 才加入的 lint：
+
+  | 位置 | lint | 修法 |
+  |---|---|---|
+  | `tests/deep_edge_cases.rs` | `useless_borrows_in_formatting` | `assert!` 格式化参数里的 `&req.dimensions` 引用冗余 → 去掉 `&` |
+  | `examples/io_error_probe.rs` | `manual_clear` | `bytes.truncate(0)` → `bytes.clear()` |
+
+  **为什么本地没发现**：本地工具链停在 1.96.0，这两个 lint 尚未加入。
+  本地 `cargo clippy` 全绿、CI 却红 ——
+  **验证 CI 相关改动时，必须用与 CI 相同的工具链（`rustup run <version>`），不能只跑本机默认版本。**
+
+### Note
+
+- 本次修订**不改任何运行时行为**，只消除新版本 lint 报错。
+- CI 失败自 2026-07-29 起即存在（同日 push main 的 CI 已是 failure），非本次引入。
+
 ## [1.20.0] - 2026-09-15
 
 **主题：仓库结构整理 —— 明确「上架物资」边界；版本序列延续。**

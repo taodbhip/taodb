@@ -89,7 +89,7 @@ fn r2_only_whitelisted_prefixes_are_projected() {
         "场景:乌江".into(),
         "感官词:凉".into(), // 近似但不是白名单前缀
         "身体:手".into(),
-        format!("{SENSE_CONTAINER_PREFIX}"),
+        SENSE_CONTAINER_PREFIX.to_string(),
         format!("{BODY_CONTAINER_PREFIX}  "),
     ];
     let stats = project_structural_containers(&mut m);

@@ -212,7 +212,7 @@ fn deep_06_narrative_excludes_constraints_consistently() {
         };
         let window = recall_narrative(&store, &req);
         for m in &window.memories {
-            assert!(!m.is_constraint(), "维度 {:?} 不应返回约束记忆", &req.dimensions);
+            assert!(!m.is_constraint(), "维度 {:?} 不应返回约束记忆", req.dimensions);
         }
     }
 }

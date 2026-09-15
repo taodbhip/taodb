@@ -53,7 +53,7 @@ fn corrupt(path: &std::path::Path, mode: &str) {
                 *b = 0;
             }
         }
-        "trunc" => bytes.truncate(0),
+        "trunc" => bytes.clear(),
         "head" => {
             // 定向破坏文件头部（redb 的 region header / primary page 都在此）
             let end = (8192).min(bytes.len());
