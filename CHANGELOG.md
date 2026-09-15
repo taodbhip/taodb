@@ -2,6 +2,44 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.11.1] - 2026-09-15
+
+**主题：修 `Cargo.lock` 与 `Cargo.toml` 的根包版本不一致 —— v1.11.0 在 `--locked` 下无法构建。**
+
+### Fixed
+
+- **`Cargo.lock` 未同步根包版本**。v1.11.0 把 `Cargo.toml` 的 `version` 提到 1.11.0，
+  但 lock 里仍是 1.10.0。**依赖图没变时 Cargo 不会主动重写 lock**，所以
+  `cargo build` / `cargo test` 都能通过，只有 `--locked` 会暴露：
+
+      error: cannot update the lock file /.../Cargo.lock because --locked was passed to prevent this
+
+  已用 `cargo update --offline -p taodb` 同步（1.10.0 → 1.11.0）。
+
+  **注意这是同一类问题第二次出现** —— v1.10.0 那次是 `rmcp` 依赖版本被脚本误改。
+  两次都发生在"改版本号"这一步：**改完 `Cargo.toml` 必须验证 `--locked` 构建**。
+
+### Changed
+
+- `.github/workflows/ci.yml` 收紧为与本地门禁一致：
+
+  | 命令 | 改动 | 理由 |
+  |---|---|---|
+  | `cargo test --all-features --locked` | **加 `--locked`** | lock / manifest 不一致会在 CI 立即失败，而不是留到 `--locked` 构建时才炸 |
+  | `cargo clippy --all-features --all-targets --locked -- -D warnings` | 加 `--all-targets` | 原配置**覆盖不到 `tests/` 与 `examples/` 的 clippy 告警** |
+  | `cargo fmt --all -- --check` | 明确 `--all` | 与本地一致 |
+
+### 验收
+
+- `cargo test --all-features --locked`：**240 passed**
+- `cargo clippy --all-features --all-targets --locked -D warnings`：clean
+- `cargo fmt --all -- --check`：clean
+- 三条命令与 CI 完全一致，已本地逐个跑过
+
+### 说明
+
+CI 的 `--locked` 改动**要 push 后才生效**（当前 `main` 与全部 tag 仍在本地）。
+
 ## [1.11.0] - 2026-09-15
 
 **主题：修正容量估算的口径 —— 从「低估 9 倍」到「偏差 7%」。**

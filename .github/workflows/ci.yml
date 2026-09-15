@@ -13,6 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --all-features
-      - run: cargo clippy -- -D warnings
-      - run: cargo fmt --check
+      - run: cargo test --all-features --locked
+      - run: cargo clippy --all-features --all-targets --locked -- -D warnings
+      - run: cargo fmt --all -- --check
