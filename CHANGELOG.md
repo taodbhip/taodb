@@ -2,6 +2,53 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.12.0] - 2026-09-15
+
+**主题：`dimensions` 未识别值不再静默 —— 消灭一处存在已久的静默失效。**
+
+### Added
+
+- **`RecallWindow.unknown_dimensions: Vec<String>`** —— 回报 `dimensions` 里未识别的值。
+  此前传一个拼错的维度名（`["foo"]`）会让所有 `dim()` 判为假 → 零候选 → 空结果，
+  调用方拿不到任何线索，只能看到 `memories: []`。现在：
+  - 非空时 `recall_paths` 增加一行 `⚠ 未识别的维度: [...] —— 合法值 [...]`
+  - MCP `taodb_recall` 响应新增 `unknown_dimensions` 字段，非空时追加 `warning`
+  - 值排序去重，保证确定性
+
+- **`model::RECALL_DIMENSIONS`（5 个合法值）与 `model::WEIGHTED_DIMENSIONS`（4 个有权重的值）**
+  —— 把「召回维度」与「权重维度」分开。此前二者混在同一个 `dimensions` 参数里，
+  且 schema 与能力说明都没有区分，导致一个反直觉的结果：
+  **`dimensions=["物"]` 不会给物件记忆加权，反而让其余四个维度全部落到默认权重**
+  （时间 3.0 → 1.0，实测 top-k 从"近期 6 条"变成"130 回前的老记忆挤掉近期记忆"）。
+
+- **MCP 响应新增 `weighted_dimensions`** —— 调用方可直接知道哪些值真的影响打分。
+
+- **`recall_paths` 在传「物」时给出提示** —— `提示: 「物」只参与候选展开，无独立打分分量`。
+
+- **`tests/dimension_validation.rs`（8 项断言）** —— 回归锁，其中两项专门钉死事实，
+  防止误判复发：
+  - `dim05` — 「物」维**已实现**：`["物"] + ["物件:筑"]` 必须能展开出候选
+  - `dim07` — 「物」维**无打分权重**：传 `["物"]` 时 `narrative_proximity` 应为默认 1.0，
+    显式激活「天」时才是 3.0
+
+### Changed
+
+- **MCP `taodb_recall` 的工具描述与能力说明重写** —— `dimensions` 的两个角色分开表述：
+  `WEIGHTED`（道/天/地/人）vs `RECALL-ONLY`（物）；并明确
+  "**列出子集等于给其余维度降权，完全不传才是最强制配置**"。
+
+### Not Changed
+
+- **打分公式与权重数值一字未动**。本次只消除**静默**与**歧义**，
+  **不改变任何既有召回的排序结果** —— 因此没有任何行为回归。
+
+### Note
+
+- 本次修订的触发点是一次定性错误：第325回实跑报告初版把「物」维判为"从未实现"，
+  依据仅仅是"权重表里只有 4 个 `dim()` 调用"。实际上物维的 hits 生成完整存在
+  （实测 63 hits），当时的 `recall_paths` 也已写明，只是没有被读取。
+  **这条教训与 C2 同类：把"我没验证"写成"引擎没有"。** 特此在回归锁里把事实钉住。
+
 ## [1.11.1] - 2026-09-15
 
 **主题：修 `Cargo.lock` 与 `Cargo.toml` 的根包版本不一致 —— v1.11.0 在 `--locked` 下无法构建。**

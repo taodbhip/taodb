@@ -446,6 +446,21 @@ pub struct ConstraintRecallResult {
     pub truncated: bool,
 }
 
+/// v1.12: 合法的**召回维度** —— 能沿该维度展开候选记忆。
+///
+/// 注意与 [`WEIGHTED_DIMENSIONS`] 的区别：`dimensions` 参数接受这 5 个值，
+/// 但只有 4 个维度拥有独立的打分权重。「物」能展开物件链候选，
+/// **却没有对应的打分分量** —— 传 `dimensions=["物"]` 不会让物件记忆获得加权，
+/// 只会让其余维度的权重落到默认值。
+pub const RECALL_DIMENSIONS: [&str; 5] = ["天", "地", "道", "人", "物"];
+
+/// v1.12: 拥有**打分权重**的维度。
+///
+/// 列入 `dimensions` 的维度权重被提高（天 3.0 / 地 2.0 / 道 2.0 / 人 2.0），
+/// 未列入的降到默认（1.0 / 0.5 / 1.0 / 0.5）。
+/// 见 `recall.rs` 的「五维权重」区。
+pub const WEIGHTED_DIMENSIONS: [&str; 4] = ["天", "地", "道", "人"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallWindow {
     pub memories: Vec<Memory>,
@@ -457,6 +472,13 @@ pub struct RecallWindow {
     pub recall_paths: Vec<String>,
     /// 每条记忆的评分明细（LLM 理解为何返回这些）
     pub scoring_breakdown: Vec<MemoryScore>,
+    /// v1.12: `dimensions` 里未识别的值（合法值见 [`RECALL_DIMENSIONS`]）。
+    ///
+    /// 非空 = 调用方传了拼错或未实现的维度名。这些值**不产生任何候选**，
+    /// 并且因为"未被列入"会让其他维度的权重落到默认值 —— 此前这是静默的，
+    /// 调用方只会看到空结果而不知原因。
+    #[serde(default)]
+    pub unknown_dimensions: Vec<String>,
 }
 
 /// 单条记忆的多维评分明细（LLM 可视化召回原因）
@@ -695,6 +717,7 @@ impl RecallWindow {
             emergent_associations: vec![],
             recall_paths: vec![],
             scoring_breakdown: vec![],
+            unknown_dimensions: vec![],
         }
     }
 }

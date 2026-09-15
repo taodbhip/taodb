@@ -11,7 +11,7 @@
 
 use crate::model::{
     ConstraintRecallRequest, ConstraintRecallResult, Memory, MemoryScore, NarrativeRecallRequest, Order, Query,
-    RecallWindow, SensoryRecallRequest, TimeStamp,
+    RECALL_DIMENSIONS, RecallWindow, SensoryRecallRequest, TimeStamp, WEIGHTED_DIMENSIONS,
 };
 use crate::store::Store;
 use std::collections::HashSet;
@@ -245,6 +245,34 @@ pub fn recall_multidimensional_ordered(
     let dim = |name: &str| all_dims || active_dimensions.iter().any(|d| d == name);
 
     let mut recall_paths: Vec<String> = vec![];
+
+    // ── v1.12: 维度校验 —— 未识别的维度此前完全静默 ──
+    // 传一个拼错的维度名（`["foo"]`）会让所有 `dim()` 为假 → 零候选 → 空结果，
+    // 调用方拿不到任何线索。这里把它显式暴露出来（见 RecallWindow.unknown_dimensions）。
+    let unknown_dimensions: Vec<String> = {
+        let mut u: Vec<String> = active_dimensions
+            .iter()
+            .filter(|d| !RECALL_DIMENSIONS.contains(&d.as_str()))
+            .cloned()
+            .collect();
+        u.sort();
+        u.dedup();
+        u
+    };
+    if !unknown_dimensions.is_empty() {
+        recall_paths.push(format!(
+            "⚠ 未识别的维度: {:?} —— 合法值 {:?}；这些值不产生任何候选，且会让其余维度权重落到默认值",
+            unknown_dimensions, RECALL_DIMENSIONS
+        ));
+    }
+    // v1.12: 「物」能展开候选但没有打分分量，传了只会让其他维度降权 —— 说明一次。
+    if active_dimensions.iter().any(|d| d == "物") {
+        recall_paths.push(format!(
+            "提示: 「物」只参与候选展开，无独立打分分量（有权重的维度 {:?}）",
+            WEIGHTED_DIMENSIONS
+        ));
+    }
+
     let mut all_memories: Vec<Memory> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -391,6 +419,7 @@ pub fn recall_multidimensional_ordered(
             emergent_associations: vec![],
             recall_paths,
             scoring_breakdown: vec![],
+            unknown_dimensions,
         };
     }
 
@@ -627,6 +656,7 @@ pub fn recall_multidimensional_ordered(
             emergent_associations: vec![],
             recall_paths,
             scoring_breakdown: vec![],
+            unknown_dimensions,
         };
     }
 
@@ -667,6 +697,7 @@ pub fn recall_multidimensional_ordered(
         emergent_associations: vec![],
         recall_paths,
         scoring_breakdown,
+        unknown_dimensions,
     }
 }
 

@@ -105,7 +105,7 @@ impl TaodbMcp {
             ),
             Tool::new(
                 "taodb_recall",
-                "Multi-dimensional spatiotemporal recall. containers=['<spatial tags>'] for spatial filtering (containers are auto-expanded to all sibling variants — '物件:筑' also matches '物件:筑弦'), narrative_span_days=5 for near-current context, min_energy=0.3 for permanent knowledge. dimensions=['天','地','人','物','道'] to activate specific axes. order='chronological' (default, 顺序即因果) | 'recent_first'. Anchor time is derived from narrative-time memories only — wall-clock memories (world docs, legacy supersessions) never pull the anchor. Returns per-memory 'why', 'score', and 'superseded_by'.",
+                "Multi-dimensional spatiotemporal recall. containers=['<spatial tags>'] for spatial filtering (containers are auto-expanded to all sibling variants — '物件:筑' also matches '物件:筑弦'), narrative_span_days=5 for near-current context, min_energy=0.3 for permanent knowledge. dimensions=['天','地','道','人'] (all optional, default ['天','地','道'] when containers are given): listed dimensions get HIGHER scoring weight (天 3.0 / 地 2.0 / 道 2.0 / 人 2.0), unlisted ones drop to default (1.0 / 0.5 / 1.0 / 0.5) — so listing a subset DOWNGRADES the rest, and omitting the parameter entirely is the strongest configuration. '物' is a valid value that expands object-chain candidates but has NO scoring weight of its own; unrecognised values (typos) expand nothing and are reported back in 'unknown_dimensions'. order='chronological' (default, 顺序即因果) | 'recent_first'. Anchor time is derived from narrative-time memories only — wall-clock memories (world docs, legacy supersessions) never pull the anchor. Returns per-memory 'why', 'score', and 'superseded_by', plus 'scoring_breakdown' with the five score components.",
                 schema(json!({"type":"object","properties":{
                     "query":{"type":"string"},
                     "containers":{"type":"array","items":{"type":"string"}},
@@ -503,7 +503,9 @@ impl TaodbMcp {
                     })
                     .collect();
 
-                ok(json!({
+                // v1.12: 未识别的维度值此前静默（空结果无从解释）—— 现在显式回报 + 告警
+                let unknown_dims = window.unknown_dimensions.clone();
+                let mut resp = json!({
                     "memories": memories,
                     "count": memories.len(),
                     "anchor_ns": anchor_ns,
@@ -511,6 +513,8 @@ impl TaodbMcp {
                     "order": order.as_str(),
                     "days": narrative_span_days,
                     "dimensions_used": active_dims,
+                    "unknown_dimensions": unknown_dims,
+                    "weighted_dimensions": crate::model::WEIGHTED_DIMENSIONS,
                     "recall_paths": window.recall_paths,
                     "scoring_breakdown": window.scoring_breakdown.iter().map(|s| json!({
                         "memory_id": s.memory_id,
@@ -522,7 +526,17 @@ impl TaodbMcp {
                         "text_match": s.text_match_score,
                         "why": s.why,
                     })).collect::<Vec<Value>>(),
-                }))
+                });
+                if !unknown_dims.is_empty() {
+                    resp["warning"] = json!(format!(
+                        "dimensions 中有 {} 个未识别的值 {:?}。合法值只有 {:?}；这些值不产生任何候选，\
+                         且会让其余维度的权重落到默认值。请检查是否拼错，或该维度尚未实现。",
+                        unknown_dims.len(),
+                        unknown_dims,
+                        crate::model::RECALL_DIMENSIONS
+                    ));
+                }
+                ok(resp)
             }
             "taodb_recent" => {
                 let n = Self::n(&args, "n", 10);
@@ -901,12 +915,16 @@ CONTAINERS: your project's spatial anchors. Use consistent prefixes (e.g. 'featu
 RECALL returns per-memory 'why' and 'score' fields — read them to understand engine decisions.\n\
 MEMORIZE returns 'warnings' and 'suggestions' when key fields are missing — use them to improve.\n\
 \n\
-DIMENSIONS (activate with dimensions=[...] to weight the scoring):\n\
-  道 — permanent knowledge, rules, principles (weights energy)\n\
-  天 — temporal proximity (weights time distance)\n\
-  地 — spatial/container overlap (weights container matching)\n\
-  人 — body_state + emotional_mark (weights bodily/emotional richness)\n\
-  物 — object chains, dependencies, artifacts\n\
+DIMENSIONS — two different roles, do not mix them up:\n\
+  WEIGHTED (listing one RAISES its score weight; unlisted ones drop to default, so passing a\n\
+  subset downgrades everything else — omitting `dimensions` entirely is the strongest form):\n\
+    道 — permanent knowledge, rules, principles (weights energy)\n\
+    天 — temporal proximity (weights time distance)\n\
+    地 — spatial/container overlap (weights container matching)\n\
+    人 — body_state + emotional_mark (weights bodily/emotional richness)\n\
+  RECALL-ONLY (expands candidates, but has NO score weight of its own):\n\
+    物 — object chains, dependencies, artifacts\n\
+  Unrecognised values expand nothing and are echoed back in 'unknown_dimensions'.\n\
 \n\
 ENERGY FLOOR: 0.0=normal | 0.3=important | 0.5=semi-permanent | 0.7=permanent (never fades)\n\
 \n\
