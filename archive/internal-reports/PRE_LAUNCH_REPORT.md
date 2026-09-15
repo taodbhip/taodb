@@ -79,7 +79,7 @@ External badge URLs (`github.com/taodbhip/taodb`, img.shields.io, crates.io, raw
 taodb ships three surfaces:
 - **MCP stdio** — primary, for AI agents
 - **HTTP `/v1/...`** — for everything else
-- **Creator IDE (web-ide/ide.py)** — the "multi-modal" app: a Flask-style HTTP UI that drives taodb's HTTP API and an external LLM command
+- **Creator IDE (archive/experiments/web-ide/ide.py)** — the "multi-modal" app: a Flask-style HTTP UI that drives taodb's HTTP API and an external LLM command
 
 I exercised the third surface against an isolated directory `~/taodb-launch-test` (no pollution of `~/taodb`). Test setup:
 
@@ -94,7 +94,7 @@ Workflow covered:
 1. `taodb serve --data ./taodb-data --admin-token tk_admin` on 127.0.0.1:8766
 2. Health check (`/health`)
 3. Admin creates user via CLI: `taodb user-create launchtest ...` (the correct CLI name; `taodb user create` would error because clap kebab-cases multi-word subs)
-4. Launch IDE via `python3 web-ide/ide.py` with `TAODB_BASE`, `TAODB_ADMIN_TOKEN`, `TAODB_LLM_CMD=python3 stub_llm.py`
+4. Launch IDE via `python3 archive/experiments/web-ide/ide.py` with `TAODB_BASE`, `TAODB_ADMIN_TOKEN`, `TAODB_LLM_CMD=python3 stub_llm.py`
 5. **Login** (`/api/login`) — IDE auto-creates `demo` user, returns api_token
 6. **Create project** (`/api/projects` — `launch/Launch Test`)
 7. **List projects** (`/api/projects`)

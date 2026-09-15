@@ -7,7 +7,7 @@
 //!             `supersedes`，被取代的记忆在召回中确定性降权。
 //!
 //! 本文件按 v1.2 契约重写；原 v1.1 行为由 `TAODB_DECAY_LEGACY` 之外的语义变更取代，
-//! 变更理由见 NEXT_RELEASE_REPORT.md §1.1 A3 / C3 与 §三 R5 / R6。
+//! 变更理由见 archive/internal-reports/NEXT_RELEASE_REPORT.md §1.1 A3 / C3 与 §三 R5 / R6。
 
 use taodb::Store;
 use taodb::model::{Event, Memory, MemoryType, PRECISION_NARRATIVE, PRECISION_WALLCLOCK, SpatialCoord, TimeStamp};

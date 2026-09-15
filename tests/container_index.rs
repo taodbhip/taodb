@@ -1,6 +1,6 @@
 //! D2 回归锁 —— 容器引用计数必须与"遍历全库"的结果**完全一致**
 //!
-//! 缺陷（`SELF_AUDIT_v1.3.md` §五 D2）：`matching_containers` 每次调用都遍历
+//! 缺陷（`archive/internal-reports/SELF_AUDIT_v1.3.md` §五 D2）：`matching_containers` 每次调用都遍历
 //! 全库重建容器集合。写路径每条记忆的每个容器要调它 2 次，一条 9 容器的记忆
 //! = 18 次全库扫描（604 条库实测单条落盘的容器探测 2.5ms）。
 //!

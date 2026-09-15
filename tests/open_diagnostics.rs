@@ -1,6 +1,6 @@
 //! A-1 回归锁 —— `Store::open` / `load_all` 失败必须包含**定位信息**
 //!
-//! 背景（见 `C2_ROOT_CAUSE_ANALYSIS.md`）：v1.5 及更早，打开损坏的库只会抛出
+//! 背景（见 `archive/internal-reports/C2_ROOT_CAUSE_ANALYSIS.md`）：v1.5 及更早，打开损坏的库只会抛出
 //! 裸的 `I/O error: invalid data` —— 既没有库文件路径，也没有"失败在第几条"，
 //! 用户无从判断是哪个项目、哪个库、哪条记录出了问题。
 //!

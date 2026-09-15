@@ -2,6 +2,42 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.20.0] - 2026-09-15
+
+**主题：仓库结构整理 —— 归档非发布内容；版本序列延续。**
+
+### Changed
+
+- **新建 `archive/` 归档区**，把与项目对外发布无关、但仍有保留价值的文件从项目根目录移入。
+  归档为**移动**而非删除，全部文件仍在项目内可取用（详见 `archive/README.md`）。
+
+  | 归档目录 | 内容 | 移入前位置 |
+  |---|---|---|
+  | `archive/build/` | 构建产物（`target/`，可随时重建） | `./target/` |
+  | `archive/internal-reports/` | 内部报告：自查审计 / 发布决策 / 根因分析 / 上线前检查 / 早期测试报告（6 份） | `./` |
+  | `archive/notes/` | 论文研读笔记 | `./` |
+  | `archive/experiments/` | 个人实验工具（`web-ide/`） | `./web-ide/` |
+  | `archive/local-misc/` | 本机杂物（macOS `.DS_Store`） | `./docs/marketing/` |
+
+- **`.gitignore` 新增 `/archive/build/`** —— 归档后的构建产物同样不参与版本控制（原 `/target` 规则保留，
+  防止根目录再次出现构建输出）。
+
+- **代码与测试中的文档引用同步更新**为 `archive/...` 新路径（`src/store.rs` 1 处、`tests/` 6 处）。
+  归档改变了文件位置，引用必须跟着走，否则断链。
+
+- **版本号 1.12.0 → 1.20.0**，`Cargo.lock` 同步。版本序列保持单调递增，
+  与已发布版本继续衔接。
+
+### Not Changed
+
+- **`CHANGELOG.md` 中历史条目的路径引用保留原样。** 那些条目记录的是当时的事实
+  （文件当时确实位于项目根目录），改写历史条目会破坏变更记录的可信度。
+  文件的新位置以本条目与 `archive/README.md` 为准。
+
+- **`.workbuddy/` 未动** —— 它是 WorkBuddy 的项目会话数据（已在 `.gitignore` 中），不属于归档范围。
+
+- 源码逻辑、测试断言、对外接口一律未变。
+
 ## [1.12.0] - 2026-09-15
 
 **主题：`dimensions` 未识别值不再静默 —— 消灭一处存在已久的静默失效。**

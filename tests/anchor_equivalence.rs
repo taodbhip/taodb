@@ -1,6 +1,6 @@
 //! A-2 回归锁 —— 锚点推导删除 O(N²) 空转后，**行为必须完全不变**
 //!
-//! 缺陷（`SELF_AUDIT_v1.3.md` §五 D1②）：`derive_narrative_anchor_ex` 里有一层
+//! 缺陷（`archive/internal-reports/SELF_AUDIT_v1.3.md` §五 D1②）：`derive_narrative_anchor_ex` 里有一层
 //! `filter_map(|m| candidates.iter().find(|x| x.id == m.id))` —— `m` 本来就是
 //! `candidates` 的元素，却又按 id 在同一个 `candidates` 里线性搜一遍。
 //! 这是纯空转（604 条库每次召回约 36 万次无意义比较），不产生任何语义。
