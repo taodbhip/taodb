@@ -1,5 +1,5 @@
 /target
-/archive/build/
+/archive/
 .DS_Store
 .env
 *.redb

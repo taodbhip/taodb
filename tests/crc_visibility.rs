@@ -1,6 +1,6 @@
 //! A-4 回归锁 —— CRC32 校验结果必须**可被感知**
 //!
-//! 背景（`archive/internal-reports/C2_ROOT_CAUSE_ANALYSIS.md` §E7）：`decode_tolerant` 在 CRC 校验失败时
+//! 背景（内部根因分析 §E7）：`decode_tolerant` 在 CRC 校验失败时
 //! **静默**返回原始字节；`crc.rs` 的文档注释却写着"CRC 失败时…打印警告"，
 //! 实现里并没有警告。而 `SECURITY.md` §Design Notes 明文承诺：
 //!

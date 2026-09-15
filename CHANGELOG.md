@@ -4,39 +4,46 @@ All notable changes to taodb will be documented in this file.
 
 ## [1.20.0] - 2026-09-15
 
-**主题：仓库结构整理 —— 归档非发布内容；版本序列延续。**
+**主题：仓库结构整理 —— 明确「上架物资」边界；版本序列延续。**
+
+本版本按「是否需要随仓库分发」重新划分项目目录，并据此调整仓库内容。
+**归档区 `archive/` 整体不随仓库分发**（本地保留），因此下表的清单即
+本版本之后仓库内可见的内容边界。
 
 ### Changed
 
-- **新建 `archive/` 归档区**，把与项目对外发布无关、但仍有保留价值的文件从项目根目录移入。
-  归档为**移动**而非删除，全部文件仍在项目内可取用（详见 `archive/README.md`）。
+- **新建本地归档区 `archive/`**，把与对外发布无关、但仍有保留价值的文件从项目根移入。
+  归档为**移动而非删除**，全部文件仍在项目目录内可取用。`.gitignore` 新增 `/archive/`，
+  归档区不进入版本控制。
 
-  | 归档目录 | 内容 | 移入前位置 |
-  |---|---|---|
-  | `archive/build/` | 构建产物（`target/`，可随时重建） | `./target/` |
-  | `archive/internal-reports/` | 内部报告：自查审计 / 发布决策 / 根因分析 / 上线前检查 / 早期测试报告（6 份） | `./` |
-  | `archive/notes/` | 论文研读笔记 | `./` |
-  | `archive/experiments/` | 个人实验工具（`web-ide/`） | `./web-ide/` |
-  | `archive/local-misc/` | 本机杂物（macOS `.DS_Store`） | `./docs/marketing/` |
+  | 归档内容 | 说明 |
+  |---|---|
+  | `archive/build/` | 构建产物（`target/`），可随时 `cargo build` 重建 |
+  | `archive/internal-reports/` | 内部报告：自查审计 · 发布决策 · 根因分析 · 早期测试报告 |
+  | `archive/notes/` | 论文研读笔记 |
+  | `archive/experiments/` | 个人实验工具（`web-ide/`） |
+  | `archive/local-misc/` | 本机杂物（macOS `.DS_Store`） |
 
-- **`.gitignore` 新增 `/archive/build/`** —— 归档后的构建产物同样不参与版本控制（原 `/target` 规则保留，
-  防止根目录再次出现构建输出）。
+- **`docs/marketing/` 的展示素材与制作工具保持原位，不归档。** 它们或被 README 内联引用
+  （`demo.gif` / `side-by-side.png`），或用于重建演示物料（`demo.mp4` / `demo-keyframe.png` /
+  `render-demo.py` / `record-demo.sh` / `demo_agent.py`）。
 
-- **代码与测试中的文档引用同步更新**为 `archive/...` 新路径（`src/store.rs` 1 处、`tests/` 6 处）。
-  归档改变了文件位置，引用必须跟着走，否则断链。
+- **`PRE_LAUNCH_REPORT.md` 保留在仓库根目录。** 它是 v1.0.0 的发布检查记录，
+  属于已公开的发布凭证。
 
-- **版本号 1.12.0 → 1.20.0**，`Cargo.lock` 同步。版本序列保持单调递增，
-  与已发布版本继续衔接。
+- **代码与测试中的文档引用改为不指向归档路径**（`src/store.rs` 1 处、`tests/` 6 处）。
+  被引用的内部报告不在仓库内，注释改为说明性文字，避免产生指向仓库外的失效链接。
+
+- **版本号 1.12.0 → 1.20.0**，`Cargo.lock` 同步。版本序列保持单调递增。
 
 ### Not Changed
 
-- **`CHANGELOG.md` 中历史条目的路径引用保留原样。** 那些条目记录的是当时的事实
-  （文件当时确实位于项目根目录），改写历史条目会破坏变更记录的可信度。
-  文件的新位置以本条目与 `archive/README.md` 为准。
+- **`CHANGELOG.md` 中历史条目的内容保留原样** —— 那些条目记录的是当时的事实，
+  改写历史条目会破坏变更记录的可信度。
 
-- **`.workbuddy/` 未动** —— 它是 WorkBuddy 的项目会话数据（已在 `.gitignore` 中），不属于归档范围。
+- **`.workbuddy/` 未动** —— WorkBuddy 项目会话数据，已在 `.gitignore`。
 
-- 源码逻辑、测试断言、对外接口一律未变。
+- 源码逻辑、测试断言、对外接口一律未变（`cargo test --all-features --locked`：248 passed）。
 
 ## [1.12.0] - 2026-09-15
 
