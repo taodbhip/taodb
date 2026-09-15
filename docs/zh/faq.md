@@ -58,7 +58,11 @@ xattr -d com.apple.quarantine /usr/local/bin/taodb
 
 **Q: TaoDB 能存多少条记忆？**
 
-嵌入式 redb 数据库可扩展到百万级记录。启动时内存缓存加载所有记忆——性能取决于可用 RAM。1 万条记忆（每条约 10KB），内存约 100MB。10 万条约 1GB。
+redb **存储层**可扩展到百万级记录，但**全部记忆常驻内存**——实际可用规模取决于可用 RAM。
+
+实测（2026-09，`examples/scale_probe.rs` 可复现）每条约 **7–10 KB**：1 万条约 80–100 MB，10 万条约 0.8–1 GB。
+
+用 `taodb_stats` 的 `memory_bytes_estimate` 查当前库的常驻占用（边际口径，不含进程基线约 7 MB）；`bincode_bytes_estimate` 是对应的磁盘字节口径（约小 10 倍，误按它估算会低估 8 倍以上）。
 
 **Q: 什么时候该跑衰减？**
 

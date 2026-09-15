@@ -711,8 +711,11 @@ impl TaodbMcp {
                     "supported_format": crate::model::DATA_FORMAT_VERSION,
                     "db_path": self.store.db_path().display().to_string(),
                     // v1.7（E1）：容量可见性 —— load_all 无上限，至少让规模可见。
-                    // 下界估算（bincode 长度外推，不含结构开销与索引）。
+                    // v1.11 修正口径：memory_bytes_estimate 现在**含结构开销**（常驻估算，
+                    // 边际口径，不含进程基线约 7.3 MB）；bincode_bytes_estimate 是磁盘字节口径。
+                    // 两者实测相差约 10×，按常驻值做容量判断才是对的。
                     "memory_bytes_estimate": self.store.memory_bytes_estimate(),
+                    "bincode_bytes_estimate": self.store.bincode_bytes_estimate(),
                     "distinct_container_count": self.store.distinct_container_count(),
                     "hint": if !all.is_empty() && all.iter().filter(|m| !m.senses.is_empty()).count() == 0 {
                         "senses 填充率为 0：taodb_recall_sensory 会恒返回空。用 '感官:<词>' 容器或 senses 参数写入（v1.2 起容器会自动投影）。"

@@ -58,7 +58,11 @@ Yes. Since it's a single binary with no dependencies, it works in CI environment
 
 **Q: How many memories can taoDB store?**
 
-The embedded redb database scales to millions of records. The in-memory cache loads all memories at startup — performance depends on available RAM. At 10K memories (roughly 10KB each), memory usage is about 100MB. At 100K, about 1GB.
+The redb **storage layer** scales to millions of records, but **all memories are resident in memory** — the practical limit depends on available RAM.
+
+Measured (2026-09, reproducible via `examples/scale_probe.rs`): roughly **7–10 KB per memory**. At 10K memories, about 80–100MB. At 100K, about 0.8–1GB.
+
+Use `taodb_stats.memory_bytes_estimate` for the current resident estimate (marginal figure, excludes the ~7MB process baseline); `bincode_bytes_estimate` is the corresponding on-disk byte count (about 10× smaller — sizing by it underestimates by more than 8×).
 
 **Q: When should I run decay?**
 

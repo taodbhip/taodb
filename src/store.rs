@@ -132,6 +132,20 @@ fn timeline_end(time_ns: i64) -> Vec<u8> {
     k
 }
 
+/// 常驻内存相对 bincode 字节数的经验系数（v1.11）。
+///
+/// 实测来源（2026-09-15，`examples/scale_probe.rs`，可复现）：
+///   · 真实语料 604 条：bincode 528 KB → 净常驻 4.83 MB → **9.2×**
+///   · 合成 6000 条：  bincode 3.90 MB → 净常驻 39.6 MB → **10.2×**
+///
+/// 差额来自 `Vec<Memory>` 的对齐填充、`Vec` 的容量余量、`String` 的独立堆分配
+/// 与分配器元数据。取 10 作为居中值。
+///
+/// ⚠️ 这是**经验值**，会随 Rust 版本 / 分配器 / `Memory` 字段结构变化而漂移。
+/// 只用于容量预判与阈值告警；精确数字以进程 RSS 为准。
+/// 重新标定方法：跑 `scale_probe` 取两个规模点，用「净常驻 ÷ bincode」更新本值。
+const RESIDENT_OVERHEAD_FACTOR: f64 = 10.0;
+
 impl Store {
     /// 库的数据格式元信息（v1.10 · B-8）。
     ///
@@ -1198,16 +1212,14 @@ impl Store {
         self.container_counts.read().len()
     }
 
-    /// 常驻内存的**下界估算**（字节）（v1.7 E1）。
-    ///
-    /// 背景：`load_all` 把全库载入 `Vec<Memory>`，**没有分页、没有驱逐、没有上限**
-    /// （`SELF_AUDIT_v1.3.md` §六 E1）。在引入容量策略之前，至少要让"库有多大、
-    /// 内存里占多少"**可见**。
+    /// bincode 序列化字节数的估算（v1.11）。
     ///
     /// 方法：对前 64 条做 bincode 序列化求均值，再乘总条数。
-    /// **这是下界** —— 序列化字节数不含 Rust 结构的对齐填充、`Vec` 的容量余量，
-    /// 也不含容器索引等辅助结构的开销。用于容量告警足够，不可用作精确计量。
-    pub fn memory_bytes_estimate(&self) -> usize {
+    ///
+    /// 这是**磁盘字节**的口径 —— 不含 Rust 结构的对齐填充、`Vec` 的容量余量、
+    /// `String` 的独立堆分配与分配器元数据。**不要用它估算内存占用**；
+    /// 内存口径请用 [`Store::memory_bytes_estimate`]。
+    pub fn bincode_bytes_estimate(&self) -> usize {
         self.with_cache(|cache| {
             if cache.is_empty() {
                 return 0;
@@ -1226,6 +1238,28 @@ impl Store {
             }
             (total / counted) * cache.len()
         })
+    }
+
+    /// 常驻内存的估算（字节）（v1.7 引入，**v1.11 修正口径**）。
+    ///
+    /// 背景：`load_all` 把全库载入 `Vec<Memory>`，**没有分页、没有驱逐、没有上限**
+    /// （`SELF_AUDIT_v1.3.md` §六 E1）。"库占多少内存"必须可见 —— 这是 v1.7
+    /// 引入本字段的初衷。
+    ///
+    /// **v1.7–v1.10 的实现有缺陷**：它直接返回 bincode 字节数，导致**低估 12–23×**
+    /// （实测：真实语料该字段报 528 KB，实际常驻 12.1 MB）。放在 `taodb_stats` 里
+    /// 会被当作容量依据读 —— 按它外推 10 万条会得到 ~88 MB（实际 ~670 MB），差 8 倍。
+    ///
+    /// v1.11 起返回**含结构开销**的常驻估算：
+    /// `bincode 字节数 × RESIDENT_OVERHEAD_FACTOR`（bincode 口径见
+    /// [`Store::bincode_bytes_estimate`]）。
+    ///
+    /// 口径说明：
+    ///   · 这是**边际**内存 —— 不含进程与运行时的固定基线（实测约 7.3 MB）
+    ///   · 不含 redb 自身的页缓存（那部分由 redb 管理）
+    ///   · 仍是**估算**：系数为经验值，随 Rust 版本 / 分配器漂移
+    pub fn memory_bytes_estimate(&self) -> usize {
+        (self.bincode_bytes_estimate() as f64 * RESIDENT_OVERHEAD_FACTOR) as usize
     }
 
     /// 把查询容器扩展为「所有既有同族容器」的并集（v1.2 读路径规范化）。

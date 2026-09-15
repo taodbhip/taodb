@@ -2,6 +2,73 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.11.0] - 2026-09-15
+
+**主题：修正容量估算的口径 —— 从「低估 9 倍」到「偏差 7%」。**
+
+### 背景：先测量，再决定做什么
+
+上一版留下两项"待拍板"的架构改造（B-6 分页/驱逐 · E2 reindex 分批）。续做判定
+不靠推理，先补测量（新增 `examples/scale_probe.rs`，**两段式**测量使 `maxrss`
+只反映加载后的常驻内存）。完整数据见 `SELF_AUDIT_v1.3.md` §十六：
+
+| 指标 | 604 条（真实语料） | 6000 条（10×，容器密度对齐真实） |
+|---|---|---|
+| maxrss | 12.1 MB | 46.9 MB |
+| `recall` p50 | 92µs | 3520µs（**严格 10.0× 线性**） |
+| 写入（每 1000 条平均单条） | 3899µs | 4427µs（**无 N² 恶化**） |
+
+**判定：B-6 与 E2 都不值得做** —— 用户真实场景天花板约 1 万条（内存 ~73 MB、
+召回 ~6 ms，无压力），且 `docs/*/faq.md` 已如实披露容量特性（实测比文档还乐观）。
+分页/驱逐会推翻 `load_all` 全量载入，而 v1.7 那次 **3.7× 召回提速**正建立于此。
+触发重评的门槛（单库 > 10 万条 / 一台机器几十个项目 / 定位变为多租户共享库）已写入报告。
+
+### Fixed
+
+- **`memory_bytes_estimate` 口径错误 —— 低估 12–23×。** v1.7 引入时它直接返回
+  bincode 字节数：实测与真实常驻内存相差 **9.2×**（通鉴世界 604 条）。
+  它进了 `taodb_stats` 后会被当作容量依据读 —— 按它外推 10 万条得到 ~88 MB，
+  而实际 ~670 MB，**差 8 倍**。
+
+  v1.11 起该字段返回**含结构开销的常驻估算**
+  （`bincode × RESIDENT_OVERHEAD_FACTOR`，系数 10；标定依据与重新标定方法写在常量文档里）。
+  磁盘字节口径移到新增的 `bincode_bytes_estimate`，两者可对照。
+
+  实测吻合度（通鉴世界 604 条）：
+
+  | 口径 | 值 | 与实测差 |
+  |---|---|---|
+  | 修正前 `memory_bytes_estimate` | **528 KB** | 低估 **9.2×** |
+  | 修正后 `memory_bytes_estimate` | **5.16 MB** | **偏 7%** |
+  | 实测净常驻（maxrss 12.1 MB − 基线 7.27 MB） | 4.83 MB | — |
+
+### Added
+
+- `Store::bincode_bytes_estimate()` —— 磁盘字节口径（即原 `memory_bytes_estimate` 的实现）
+- `taodb_stats` 新增 `bincode_bytes_estimate`
+- `tests/memory_estimate.rs`（7 条）：**核心一条锁"常驻必须显著大于磁盘字节"**
+  —— v1.7–v1.10 的缺陷正是两者**相等**
+- `examples/scale_probe.rs` —— 规模化行为探针（`write` 建库 / `measure` 测量）
+
+### Changed
+
+- `taodb_stats.memory_bytes_estimate` 的**值语义变化（约 10×）** ——
+  客户端若有基于它的阈值判断需同步调整
+- `docs/zh/faq.md` · `docs/en/faq.md`：容量说明改为实测口径，并明确
+  **"存储层可到百万级，但内存是实际瓶颈"**（原表述容易被读成"百万条也没问题"）
+
+### 验收
+
+- `cargo test`：233 → **240 passed**
+- `cargo fmt --check` / `cargo clippy --all-features --all-targets -D warnings`：clean
+- 真实语料发布门禁：**7/7 PASS**（604 条）
+- 离线构建：`cargo build --release --offline` 通过
+
+### 仍待拍板
+
+无 —— MCP-only 范围内 `SELF_AUDIT_v1.3.md` 的全部审计项已闭环或明确判定
+（§十二 范围判定 · §十四 决策清单 · §十六 续做判定）。
+
 ## [1.10.0] - 2026-09-15
 
 **主题：B-8 schema 版本化 —— 让「用错版本」不再静默。**
