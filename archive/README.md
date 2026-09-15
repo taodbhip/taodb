@@ -10,17 +10,36 @@
 
 | 目录 | 内容 | git 跟踪 |
 |---|---|---|
-| `build/` | 构建产物（`target/`，Rust 编译输出，可随时重建） | **否**（见 `.gitignore` 的 `/archive/build/`） |
+| `build/` | 构建产物（`target/` + `target-rebuild/`，Rust 编译输出，可随时重建） | **否**（见 `.gitignore` 的 `/archive/build/`） |
 | `internal-reports/` | 开发期内部报告：自查审计、发布决策、根因分析、上线前检查、测试报告 | 是 |
 | `notes/` | 论文研读与思考笔记 | 是 |
 | `experiments/` | 个人实验工具（非引擎组成部分） | 是 |
+| `marketing-assets/` | 演示素材的制作中间件与脚本（README 未引用的部分） | 是 |
 | `local-misc/` | 本机杂物（macOS `.DS_Store` 等） | 否 |
 
 ## 逐项清单
 
 ### `build/`
-- `target/` — Rust 构建产物（从项目根目录移入）。体积可达十余 GB，**可随时用 `cargo build` 重建**，
-  因此不参与版本控制。移动它之后首次构建会全量重编。
+- `target/` — 首轮归档的构建产物（约 12 GB）
+- `target-rebuild/` — 归档后一次验证构建产生的产物（约 1.5 GB）
+
+两者都是 **可随时用 `cargo build` 重建**的编译输出，因此不参与版本控制。
+注意：Rust 工具链默认把构建输出写到项目根的 `target/`，所以要长期保持项目根干净，
+需要设置 `CARGO_TARGET_DIR` 或写 `.cargo/config.toml`（会改变构建行为，需自行决定是否启用）。
+
+### `marketing-assets/`
+从 `docs/marketing/` 移出的**未上架**部分：
+
+| 文件 | 移出原因 |
+|---|---|
+| `demo.mp4` | README 用的是 `demo.gif`，mp4 为录制源文件，无引用 |
+| `demo-keyframe.png` | 录制中间帧，无引用 |
+| `render-demo.py` | 生成 gif/mp4 的脚本，无引用 |
+| `demo_agent.py` | 录制时驱动 taodb 的示例 agent，无引用 |
+| `record-demo.sh` | 录制脚本，无引用 |
+
+**保留在 `docs/marketing/` 的只有两个被 README 引用的展示素材**：
+`demo.gif`（README:82 首屏演示）、`side-by-side.png`（README:88 对比图）。
 
 ### `internal-reports/`
 | 文件 | 性质 |
@@ -56,6 +75,23 @@
 
 `CHANGELOG.md` 中**历史条目里的路径保留原样** —— 那些条目记录的是当时的事实（文件当时在根目录），
 改写历史条目会破坏变更记录的可信度。文件的新位置见本文件与 v1.20.0 条目。
+
+`marketing-assets/` 的 5 个文件**经全仓库检索确认零引用**，因此移动它们不影响任何链接
+（保留的 `demo.gif`、`side-by-side.png` 仍被 `README.md` 引用）。
+
+---
+
+## 归档时发现的两个问题（未修，供后续处理）
+
+`README.md` 里有两处**失效链接**，指向 `docs/marketing/` 下**并不存在**的文件：
+
+| README 行 | 链接目标 | 状态 |
+|---|---|---|
+| `README.md:90` | `docs/marketing/demo-script.md` | 文件从未存在 |
+| `README.md:90` | `docs/marketing/show-hn.md` | 文件从未存在 |
+
+本次归档**未处理**它们 —— 修 README 内容超出「整理文件夹」的范围。
+处置建议：**补写这两份文件**，或**从 README 移除该行链接**。
 
 ---
 
