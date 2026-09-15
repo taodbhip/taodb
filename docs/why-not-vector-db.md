@@ -75,7 +75,7 @@ Query: `recall(containers=["feature:auth"], narrative_span_days=14)` → time + 
 
 **Recall@5 = 5/5.** The decision is the top hit, with full context. The agent generates code consistent with the project's actual history.
 
-This is not a contrived example. We ran it on a real 8-month project, against `pgvector` with `text-embedding-3-small`, and the result was 0/5 vs 5/5 on the same query. (Reproduce it: [bench/recall-temporal.md](../bench/recall-temporal.md).)
+This is not a contrived example. We ran it on a real 8-month project, against `pgvector` with `text-embedding-3-small`, and the result was 0/5 vs 5/5 on the same query.
 
 ---
 

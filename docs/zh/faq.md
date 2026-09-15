@@ -115,8 +115,8 @@ MCP（Model Context Protocol）正在成为 LLM agent 工具集成的新标准�
 
 **Q: 能贡献代码吗？**
 
-可以。见 [CONTRIBUTING.md](../CONTRIBUTING.md)。欢迎 PR——特别是容器 schema 模板、不同工作流的 agent instructions、平台支持。
+可以。见 [CONTRIBUTING.md](../../CONTRIBUTING.md)。欢迎 PR——特别是容器 schema 模板、不同工作流的 agent instructions、平台支持。
 
 **Q: 有路线图吗？**
 
-设计理念见 [DESIGN.md](../DESIGN.md)。当前重心：稳定性、文档、MCP 生态集成。云托管和 Python SDK 在计划中但非当前优先。
+设计理念见 [DESIGN.md](../../DESIGN.md)。当前重心：稳定性、文档、MCP 生态集成。云托管和 Python SDK 在计划中但非当前优先。

@@ -87,7 +87,7 @@ Same query against a vector DB returns online tutorials and RFC text. taodb retu
 
 ![vector DB vs taodb](docs/marketing/side-by-side.png)
 
-[📖 Full demo storyboard & recording notes](docs/marketing/demo-script.md) · [Show HN kit](docs/marketing/show-hn.md)
+_The full demo storyboard and the Show HN pitch live in a separate marketing workspace, outside this repo._
 
 ---
 

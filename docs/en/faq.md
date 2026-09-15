@@ -115,8 +115,8 @@ Open an issue on GitHub. Include the taoDB version (`taodb --version`) and steps
 
 **Q: Can I contribute code?**
 
-Yes. See [CONTRIBUTING.md](../CONTRIBUTING.md). PRs welcome — especially for container schema templates, agent instructions for different workflows, and platform support.
+Yes. See [CONTRIBUTING.md](../../CONTRIBUTING.md). PRs welcome — especially for container schema templates, agent instructions for different workflows, and platform support.
 
 **Q: Is there a roadmap?**
 
-The design philosophy is in [DESIGN.md](../DESIGN.md). Current focus: stability, documentation, and growing the MCP ecosystem integration. Cloud hosting and Python SDK are planned but not priority.
+The design philosophy is in [DESIGN.md](../../DESIGN.md). Current focus: stability, documentation, and growing the MCP ecosystem integration. Cloud hosting and Python SDK are planned but not priority.
