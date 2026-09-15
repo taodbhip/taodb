@@ -1050,3 +1050,73 @@ MCP-only 范围内 `SELF_AUDIT_v1.3.md` 的审计项**全部闭环或明确判�
   B-1~B-4 · B-8 · 容量估算口径
 - **判定不做（含重评门槛）**：B-6 分页/驱逐 · E2 `reindex` 分批
 - **超出定义**：HTTP 相关三项 · 语义排序/embedding 类改造
+
+---
+
+## 十八、v1.11.1 处置 —— 构建一致性（2026-09-15）
+
+### 发现
+
+v1.11.0 提交后核对改动清单，注意到 **`Cargo.lock` 不在其中** —— 而它本该随
+`Cargo.toml` 的版本号一起变。核查：
+
+    $ sed -n '1031,1032p' Cargo.lock
+    name = "taodb"
+    version = "1.10.0"          ← 而 Cargo.toml 已是 1.11.0
+
+    $ cargo build --locked
+    error: cannot update the lock file because --locked was passed to prevent this
+
+**即 v1.11.0 在 `--locked` 下无法构建。**
+
+### 根因
+
+**依赖图未变时，Cargo 不会主动重写 `Cargo.lock`。** 本次改的只是根包自己的版本号，
+依赖集合一个没动 —— 于是 `cargo build` / `cargo test` / `cargo clippy` 全部通过，
+lock 里那个过期的版本号一直留着。只有 `--locked`（或 `--frozen`）会检查一致性。
+
+### 修法
+
+    cargo update --offline -p taodb      # 1.10.0 → 1.11.0
+
+### 同一类问题的第二次出现（这才是重点）
+
+| 版本 | 症状 | 根因 |
+|---|---|---|
+| v1.10.0 | `failed to select a version for the requirement rmcp = "^1.9.0"` | 发布脚本的**无差别字符串替换**误改了依赖版本 |
+| v1.11.0 | `cannot update the lock file because --locked was passed` | 改版本号后**未同步 lock** |
+
+**两次都发生在"改版本号"这一步**，且两次都不是"写错代码"，而是"发布流程缺一步校验"。
+
+### 顺带收紧 CI
+
+`.github/workflows/ci.yml` 原来与本地门禁不一致 —— 两处缺口：
+
+| 原配置 | 问题 |
+|---|---|
+| `cargo test --all-features` | 无 `--locked` —— **本次这类不一致 CI 抓不到** |
+| `cargo clippy -- -D warnings` | 无 `--all-targets` —— **覆盖不到 `tests/` 与 `examples/` 的告警** |
+| `cargo fmt --check` | 未指定 `--all` |
+
+已改为与本地一致的三条：
+
+    cargo test --all-features --locked
+    cargo clippy --all-features --all-targets --locked -- -D warnings
+    cargo fmt --all -- --check
+
+（需 push 后才在 GitHub 生效 —— 当前 `main` 与全部 tag 仍在本地。）
+
+### 版本号变更后的自检清单（固化到项目记忆）
+
+1. `sed -n '3p;28p' Cargo.toml` —— 确认 `[package] version` 与依赖版本**未被连带修改**
+2. `cargo update --offline -p taodb` —— 同步 lock 里的根包版本
+3. `cargo test --all-features --locked` —— 验证 lock / manifest 一致
+4. `cargo fmt --all -- --check` + `cargo clippy --all-features --all-targets -- -D warnings`
+
+### 验收
+
+| 命令（与 CI 完全一致） | 结果 |
+|---|---|
+| `cargo test --all-features --locked` | **240 passed** |
+| `cargo clippy --all-features --all-targets --locked` | clean |
+| `cargo fmt --all -- --check` | clean |
