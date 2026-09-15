@@ -46,6 +46,95 @@ pub enum MemoryType {
     Supersession,
 }
 
+// ── 数据格式版本化 (v1.10 · B-8) ──
+//
+// 背景：`Memory` 由 bincode 位置编码序列化 —— **字节流里既没有字段名，
+// 也没有长度或类型校验**。实测（`examples/codec_probe.rs`，可复现）：
+//
+//   ① 枚举按 **u32 变体索引**编码（Constraint=0 / Narrative=1 / Supersession=2），
+//      `#[serde(rename)]` 对 bincode 完全无效；
+//   ② 尾部追加 8 字节 → **解析成功**（多余字节被静默忽略）；
+//   ③ 20 个偏移的中间插入 → 19 报错 / **1 例静默通过**；
+//   ④ 「枚举中间插入变体」→ 索引 1 从 `Narrative` 变成 `Injected`，**零报错**。
+//
+// 结论：**不能寄望于反序列化失败来发现版本不兼容**。格式必须被主动声明。
+
+/// 数据格式版本 —— 与 crate 版本（`CARGO_PKG_VERSION`）**无关**。
+///
+/// 只要下列任一项变化，本值必须递增：
+///   · `Memory` 或任何参与序列化的结构的字段增删 / 类型变化 / 顺序调整
+///   · `MemoryType` 等参与序列化的枚举的变体增删 / 重排
+///   · 编码方式（bincode 配置、`encode_with_crc` 的包装格式）变化
+///
+/// 版本语义（当前版本只实现「校验」，**不实现「迁移」**）：
+///   · 库内版本 == 本值 → 正常
+///   · 库内版本 >  本值 → **拒绝打开**（库由更新的 taodb 写入）
+///   · 库内版本 <  本值 → **拒绝打开**（需要迁移，而本版没有迁移路径）
+pub const DATA_FORMAT_VERSION: u32 = 1;
+
+/// 编码标识。bincode 的位置编码方式一旦改变（例如换成 varint / 带字段名），
+/// 本值必须变 —— 否则同一个 `DATA_FORMAT_VERSION` 下会存在两种字节布局。
+pub const CODEC_ID: &str = "bincode-1.3-fixint+crc32";
+
+/// 枚举布局指纹。
+///
+/// ⚠️ **修改 `MemoryType`（或其它参与序列化的枚举）时必须同步更新本常量** ——
+/// 这是防漂移的硬编码点。Rust 没有运行期反射，无法自动枚举变体的索引，
+/// 因此这里用显式声明换取可校验性。
+///
+/// 格式：`变体名=索引`，以 `|` 分隔。索引即 bincode 写入的 u32 值。
+pub const ENUM_LAYOUT: &str = "Constraint=0|Narrative=1|Supersession=2";
+
+/// 库内记录的枚举布局是否与当前代码兼容。
+///
+/// 规则：`recorded` 中的**每一对** `名=索引`，都必须在 `current` 中存在且索引相同。
+///
+/// - **允许**末尾追加变体：老数据的索引含义不变，老库仍能被正确读取
+/// - **拒绝**中间插入或重排：老数据的索引会静默指向别的变体
+///   （`codec_probe` ⑨ 实测：`Narrative`(1) 被读成 `Injected`，零报错）
+/// - **拒绝**删除或改名：老数据里的该索引变成非法或含义不明
+///
+/// 纯字符串比对，不做任何语义推断。
+pub fn enum_layout_is_compatible(recorded: &str, current: &str) -> Result<(), String> {
+    fn parse(s: &str) -> Vec<(String, u32)> {
+        s.split('|')
+            .filter_map(|kv| {
+                let (name, idx) = kv.split_once('=')?;
+                let name = name.trim();
+                if name.is_empty() {
+                    return None;
+                }
+                Some((name.to_string(), idx.trim().parse::<u32>().ok()?))
+            })
+            .collect()
+    }
+
+    let rec = parse(recorded);
+    if rec.is_empty() {
+        return Err("库内记录的枚举布局为空或无法解析".to_string());
+    }
+    let cur = parse(current);
+    if cur.is_empty() {
+        return Err("当前代码的枚举布局常量为空 —— 这本身是缺陷".to_string());
+    }
+
+    for (name, idx) in &rec {
+        match cur.iter().find(|(n, _)| n == name) {
+            None => {
+                return Err(format!("变体 `{name}` 在当前代码中已不存在（被删除或改名）"));
+            }
+            Some((_, now)) if now != idx => {
+                return Err(format!(
+                    "变体 `{name}` 的索引已变：库内记录为 {idx}，当前代码为 {now}。\
+                     中间插入或重排会让老数据的索引静默指向别的变体。"
+                ));
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
 // ── 时间来源标记 (v1.2) ──
 //
 // `TimeStamp.precision` 从自由文本升级为「时间来源」标记。

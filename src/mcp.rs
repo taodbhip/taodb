@@ -699,6 +699,16 @@ impl TaodbMcp {
                     // v1.9（B-3）：启动时检测到的降级原因。非 null 表示库处在异常状态
                     // （当前唯一情形：文件存在但长度为 0 ⇒ 被截断/清空，被 redb 当新库初始化）。
                     "degraded_reason": self.store.degraded_reason(),
+                    // v1.10（B-8）：数据格式元信息。
+                    // `origin == "inferred-legacy"` 表示该库由 v1.9 及更早写入
+                    // （当时没有格式声明），本版已补写 —— 不是异常，是首次升级的必然结果。
+                    "format_info": {
+                        "format": self.store.format_info().format,
+                        "codec": self.store.format_info().codec,
+                        "written_by": self.store.format_info().written_by,
+                        "origin": self.store.format_info().origin,
+                    },
+                    "supported_format": crate::model::DATA_FORMAT_VERSION,
                     "db_path": self.store.db_path().display().to_string(),
                     // v1.7（E1）：容量可见性 —— load_all 无上限，至少让规模可见。
                     // 下界估算（bincode 长度外推，不含结构开销与索引）。

@@ -16,5 +16,5 @@ pub use recall::{
     recall_constraints_with_meta, recall_multidimensional, recall_multidimensional_ordered, recall_narrative,
     recall_sensory, recall_window, recall_window_with_days, recall_window_with_options,
 };
-pub use store::Store;
+pub use store::{FormatInfo, Store, read_meta_for_test, remove_meta_for_test, set_meta_for_test};
 pub use tenant::{ProjectConfig, Tenant, TenantManager, UserConfig};

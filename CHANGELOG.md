@@ -2,6 +2,111 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [1.10.0] - 2026-09-15
+
+**主题：B-8 schema 版本化 —— 让「用错版本」不再静默。**
+
+### 构建修复（本版必须前置解决）
+
+**`rmcp` 依赖版本被发布脚本误伤，仓库一度无法构建。**
+
+v1.8.0 / v1.9.0 两次发布用 Python 脚本把 `[package] version` 从 1.7.0 → 1.8.0 → 1.9.0，
+脚本用的是**无差别字符串替换** —— 它同时命中了 `rmcp = { version = "…" }` 这一行。
+
+| 版本 | 对 rmcp 的影响 | 后果 |
+|---|---|---|
+| v1.8.0 | 1.7.0 → 1.8.0 | crates.io 上存在（侥幸通过），但 `Cargo.lock` 被连带更新 |
+| v1.9.0 | 1.8.0 → **1.9.0** | crates.io 上**不存在** → 任何人 clone 后 `cargo build` 失败 |
+
+症状：`error: failed to select a version for the requirement \`rmcp = "^1.9.0"\``。
+本版已改回 `1.8.0`（与 `Cargo.lock` 一致），并验证 `cargo build --release --offline` 可通过。
+**后续版本号替换一律精确锚定 `[package]` 段。**
+
+### B-8 · 为什么格式必须"主动声明"
+
+前置实测（`examples/codec_probe.rs`，可复现）：
+
+| 实测项 | 结果 |
+|---|---|
+| 枚举编码 | **u32 变体索引**（`Constraint=0`/`Narrative=1`/`Supersession=2`）；`#[serde(rename)]` 对 bincode **无效** |
+| 尾部追加 8 字节 | **解析成功**（多余字节被静默忽略） |
+| 尾部截断 8 字节 | 报错 `unexpected end of file` |
+| 中间插入（20 个偏移扫描） | 19 报错 / **1 例静默通过** |
+| **枚举中间插入变体** | 索引 1 从 `Narrative` 变成 `Injected`，**零报错** |
+
+结论：**不能寄望于反序列化失败来发现版本不兼容。**
+
+### 实现
+
+- `model.rs`：`DATA_FORMAT_VERSION` / `CODEC_ID` / `ENUM_LAYOUT` + 纯函数 `enum_layout_is_compatible`
+- `store.rs`：新增 `TABLE_META` 表；`open_inner` 在 **`load_all` 之前**校验；
+  新增 `FormatInfo` 与 `Store::format_info()`
+- `mcp.rs`：`taodb_stats` 新增 `format_info` / `supported_format`
+
+meta 键：`format` / `codec` / `written_by` / `written_at` / `enum_layout`
+
+校验规则（全部在 `load_all` 之前执行，失败即拒绝打开）：
+
+| 情形 | 处置 |
+|---|---|
+| 无 `format` 键（v1.9 及更早写入的库） | 判为 legacy，**补写**声明，`origin = "inferred-legacy"` |
+| `format` > 支持版本 | **拒绝** —— 库由更新版本的 taodb 写入 |
+| `format` < 支持版本 | **拒绝** —— 需迁移（本版未实现迁移路径） |
+| `codec` 不符 | **拒绝** —— 字节无法可靠解读 |
+| `format` 值畸形 | **拒绝** —— 明确报"无法解析"，不当作缺失 |
+| `codec` / `enum_layout` 缺失 | 放行（不阻断） |
+| `enum_layout` 不符 | **拒绝** —— 点名错位的变体 |
+
+**`enum_layout` 的判定规则是本版关键**：`recorded` 中每一对 `名=索引` 必须在 `current`
+中存在且索引相同。于是：**末尾追加变体 → 放行**（老数据索引含义不变；v1.2 新增
+`Supersession` 正是此类）；**中间插入 / 重排 / 删除 → 拒绝**（静默错位风险）。
+
+### Added
+
+- `FormatInfo` · `Store::format_info()` · `set_meta_for_test` / `read_meta_for_test` / `remove_meta_for_test`
+- `tests/schema_version.rs`（13 条）
+- `examples/codec_probe.rs`（bincode 行为探针）
+- `examples/make_format_mismatch.rs`（演练拒绝路径：5 种 mode）
+
+### 端到端实测（MCP）
+
+| mode | exit | 行为 |
+|---|---|---|
+| `future-format`（999） | **1** | `拒绝打开：库的数据格式版本为 999，本程序只支持到 1。该库由更新版本的 taodb 写入…（<完整路径>）` |
+| `older-format`（0） | **1** | `拒绝打开：…这需要迁移，而当前版本未实现迁移路径…` |
+| `foreign-codec` | **1** | `拒绝打开：库的编码为 "bincode-9.9-varint"，本程序按 "bincode-1.3-fixint+crc32" 解释字节流…` |
+| `enum-reordered` | **1** | `拒绝打开：枚举布局不兼容 —— 变体 \`Narrative\` 的索引已变：库内记录为 2，当前代码为 1…` |
+| `enum-appended` | **0** | 正常打开（向后兼容，符合设计） |
+
+exit=1 时 `initialize` 无响应 —— 是**优雅退出**，不是崩溃。
+
+### 真库实测（通鉴世界 604 条）
+
+| 轮次 | `origin` | `memory_count` | 其它 |
+|---|---|---|---|
+| 第 1 次（v1.9 写入的库） | `inferred-legacy` | **604** | 补写声明，零警告 |
+| 第 2 次 | `recorded` | **604** | meta 未被改写（`written_by` 不变） |
+
+`skipped_records=0` · `crc_mismatch_count=0` · `degraded_reason=null` · 发布门禁 **7/7 PASS**
+
+### 边界（本机制防不住什么，诚实标注）
+
+**无法保护"旧程序读新库"。** v1.9 及更早的程序不认识 `meta` 表，不会读格式声明。
+因此发生**不兼容**的格式变更时，除了递增 `DATA_FORMAT_VERSION`，**还必须同时改表名
+或库文件名** —— 旧程序找不到表/文件时会新建空的，至少不会误读已有数据。
+本条已写入 `model.rs` 中 `DATA_FORMAT_VERSION` 的文档注释。
+
+### 验收
+
+- `cargo test`：220 → **233 passed**
+- `cargo fmt --check` / `cargo clippy --all-features --all-targets -D warnings`：clean
+- 真实语料发布门禁：**7/7 PASS**
+- **离线可构建**（`cargo build --release --offline`）—— 修完 rmcp 后不再依赖网络
+
+### 仍待拍板
+
+B-6 分页/驱逐 · E2 `reindex` 分批提交
+
 ## [1.9.0] - 2026-09-14
 
 **主题：B-3 / B-4 —— 让"静默全失"可见，让"进程崩溃"可处理。**

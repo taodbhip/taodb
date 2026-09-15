@@ -7,7 +7,7 @@
 //! 存: put(memory)
 //! 取: get_by_id(id) / recent(n) / time_range(from, to, limit)
 
-use crate::model::{Memory, potential_energy, potential_energy_narrative};
+use crate::model::{CODEC_ID, DATA_FORMAT_VERSION, ENUM_LAYOUT, Memory, potential_energy, potential_energy_narrative};
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use redb::{Database, ReadableDatabase, ReadableTable, TableDefinition};
@@ -22,6 +22,36 @@ const TABLE_TIMELINE: TableDefinition<&[u8], &[u8]> = TableDefinition::new("time
 const TABLE_SENSE_INDEX: TableDefinition<&[u8], &[u8]> = TableDefinition::new("sense_index");
 /// 失效指向索引 (v1.2) — key=被取代的记忆 id, value=supersession 记忆 id
 const TABLE_SUPERSESSION: TableDefinition<&[u8], &[u8]> = TableDefinition::new("supersession");
+/// 格式元信息表 (v1.10 · B-8) — 声明这个库的字节布局属于哪个版本。
+///
+/// 存在意义：bincode 是位置编码，**字节流里没有任何自描述信息**
+/// （实测清单见 `model.rs` 中 `DATA_FORMAT_VERSION` 的文档）。
+/// 没有这张表，一个"用错版本的程序"可能在**零报错**的情况下读出错位的数据。
+const TABLE_META: TableDefinition<&[u8], &[u8]> = TableDefinition::new("meta");
+
+/// meta 表键：数据格式版本（u32 的十进制文本）
+const META_FORMAT: &str = "format";
+/// meta 表键：编码标识
+const META_CODEC: &str = "codec";
+/// meta 表键：写入该元信息的 taodb 版本
+const META_WRITTEN_BY: &str = "written_by";
+/// meta 表键：写入时间（纳秒，仅供人查看）
+const META_WRITTEN_AT: &str = "written_at";
+/// meta 表键：枚举布局指纹
+const META_ENUM_LAYOUT: &str = "enum_layout";
+
+/// 库的数据格式元信息（v1.10 · B-8）。`open` 时读出或补写，之后只读。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormatInfo {
+    /// 库内记录的数据格式版本
+    pub format: u32,
+    /// 编码标识（`model::CODEC_ID`）
+    pub codec: String,
+    /// 写入该元信息的 taodb 版本
+    pub written_by: String,
+    /// 元信息来源：`"recorded"`（库内原本就有）| `"inferred-legacy"`（本版补写）
+    pub origin: String,
+}
 
 pub struct Store {
     /// redb 句柄。用 `Option` 包装是为了在 `Drop` 中**手动**释放 ——
@@ -78,6 +108,8 @@ pub struct Store {
     ///
     /// 本字段让这种"静默全失"变得可见 —— 由 `taodb_stats.degraded_reason` 暴露。
     degraded_reason: RwLock<Option<String>>,
+    /// 库的数据格式元信息（v1.10 · B-8）。`open` 时确定，之后不变。
+    format_info: FormatInfo,
 }
 
 fn timeline_key(time_ns: i64, id: &str) -> Vec<u8> {
@@ -101,6 +133,14 @@ fn timeline_end(time_ns: i64) -> Vec<u8> {
 }
 
 impl Store {
+    /// 库的数据格式元信息（v1.10 · B-8）。
+    ///
+    /// `origin` 为 `"inferred-legacy"` 表示：打开时该库尚无格式声明
+    /// （由 v1.9 及更早的 taodb 写入），本版已补写。由 `taodb_stats` 暴露。
+    pub fn format_info(&self) -> &FormatInfo {
+        &self.format_info
+    }
+
     /// 取 redb 句柄（`Drop` 之外恒为 `Some`）。
     fn db(&self) -> &Database {
         self.db.as_ref().expect("taodb: db 已释放")
@@ -191,18 +231,114 @@ impl Store {
             let txn = db
                 .begin_write()
                 .with_context(|| format!("开启写事务失败：{}", db_path.display()))?;
-            for table in ["memories", "timeline", "sense_index", "supersession"] {
+            for table in ["memories", "timeline", "sense_index", "supersession", "meta"] {
                 let opened = match table {
                     "memories" => txn.open_table(TABLE_MEMORIES).map(|_| ()),
                     "timeline" => txn.open_table(TABLE_TIMELINE).map(|_| ()),
                     "sense_index" => txn.open_table(TABLE_SENSE_INDEX).map(|_| ()),
-                    _ => txn.open_table(TABLE_SUPERSESSION).map(|_| ()),
+                    "supersession" => txn.open_table(TABLE_SUPERSESSION).map(|_| ()),
+                    _ => txn.open_table(TABLE_META).map(|_| ()),
                 };
                 opened.with_context(|| format!("打开表 {table} 失败（库可能已损坏）：{}", db_path.display()))?;
             }
             txn.commit()
                 .with_context(|| format!("初始化表结构失败：{}", db_path.display()))?;
         }
+
+        // ── v1.10（B-8）：数据格式版本校验 ──
+        //
+        // 时机很关键：必须在 `load_all` **之前**。格式不兼容时，用错误的布局
+        // 去解释字节流本身就是危险的 —— 应当在读入任何数据之前就拒绝。
+        let format_info = {
+            let txn = db
+                .begin_write()
+                .with_context(|| format!("开启格式校验写事务失败：{}", db_path.display()))?;
+            let info = {
+                let mut meta = txn
+                    .open_table(TABLE_META)
+                    .with_context(|| format!("打开表 meta 失败：{}", db_path.display()))?;
+
+                // 读（每个借用都在语句内结束，不跨越后面的 insert）
+                let read = |table: &mut redb::Table<&[u8], &[u8]>, key: &str| -> Option<String> {
+                    table
+                        .get(key.as_bytes())
+                        .ok()
+                        .flatten()
+                        .and_then(|v| std::str::from_utf8(v.value()).ok().map(str::to_string))
+                };
+                let recorded_format = read(&mut meta, META_FORMAT);
+                let recorded_codec = read(&mut meta, META_CODEC);
+                let recorded_layout = read(&mut meta, META_ENUM_LAYOUT);
+
+                match recorded_format {
+                    // 没有格式声明 —— v1.9 及更早写入的库，或全新库。
+                    // 二者无法区分，但都不影响：`DATA_FORMAT_VERSION` 恰好是首个版本，
+                    // 因此"未声明"与"声明为 1"等价。补写之后即成为显式声明。
+                    None => {
+                        let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+                        let writer = env!("CARGO_PKG_VERSION");
+                        let entries: [(&str, String); 5] = [
+                            (META_FORMAT, DATA_FORMAT_VERSION.to_string()),
+                            (META_CODEC, CODEC_ID.to_string()),
+                            (META_WRITTEN_BY, writer.to_string()),
+                            (META_WRITTEN_AT, now.to_string()),
+                            (META_ENUM_LAYOUT, ENUM_LAYOUT.to_string()),
+                        ];
+                        for (k, v) in entries {
+                            meta.insert(k.as_bytes(), v.as_bytes())
+                                .with_context(|| format!("写入格式元信息 {k} 失败：{}", db_path.display()))?;
+                        }
+                        FormatInfo {
+                            format: DATA_FORMAT_VERSION,
+                            codec: CODEC_ID.to_string(),
+                            written_by: writer.to_string(),
+                            origin: "inferred-legacy".to_string(),
+                        }
+                    }
+                    Some(v) => {
+                        let where_ = db_path.display();
+                        let fmt: u32 = v
+                            .trim()
+                            .parse()
+                            .map_err(|_| anyhow::anyhow!("库内记录的数据格式版本无法解析：{v:?}（{where_}）"))?;
+                        if fmt > DATA_FORMAT_VERSION {
+                            return Err(anyhow::anyhow!(
+                                "拒绝打开：库的数据格式版本为 {fmt}，本程序只支持到 {DATA_FORMAT_VERSION}。\
+                                 该库由更新版本的 taodb 写入，请升级 taodb 后再打开（{where_}）。"
+                            ));
+                        }
+                        if fmt < DATA_FORMAT_VERSION {
+                            return Err(anyhow::anyhow!(
+                                "拒绝打开：库的数据格式版本为 {fmt}，本程序支持 {DATA_FORMAT_VERSION}。\
+                                 这需要迁移，而当前版本未实现迁移路径（{where_}）。"
+                            ));
+                        }
+                        if let Some(c) = &recorded_codec
+                            && c != CODEC_ID
+                        {
+                            return Err(anyhow::anyhow!(
+                                "拒绝打开：库的编码为 {c:?}，本程序按 {CODEC_ID:?} 解释字节流。\
+                                 编码不同则字节无法可靠解读（{where_}）。"
+                            ));
+                        }
+                        if let Some(l) = &recorded_layout {
+                            crate::model::enum_layout_is_compatible(l, ENUM_LAYOUT)
+                                .map_err(|e| anyhow::anyhow!("拒绝打开：枚举布局不兼容 —— {e}（{where_}）"))?;
+                        }
+                        FormatInfo {
+                            format: fmt,
+                            codec: recorded_codec.unwrap_or_else(|| "(未记录)".to_string()),
+                            written_by: read(&mut meta, META_WRITTEN_BY).unwrap_or_else(|| "(未记录)".to_string()),
+                            origin: "recorded".to_string(),
+                        }
+                    }
+                }
+            };
+            txn.commit()
+                .with_context(|| format!("提交格式元信息失败：{}", db_path.display()))?;
+            info
+        };
+
         let store = Self {
             db: Some(db),
             cache: RwLock::new(Vec::new()),
@@ -213,6 +349,7 @@ impl Store {
             container_counts: RwLock::new(HashMap::new()),
             skipped_records: AtomicUsize::new(0),
             degraded_reason: RwLock::new(degraded_reason),
+            format_info,
         };
         store.load_all()?;
         Ok(store)
@@ -1320,6 +1457,74 @@ impl Store {
         txn.commit()?;
         Ok(())
     }
+}
+
+/// **仅供测试**：直接改写库的 meta 表，**绕过** `Store::open` 的格式校验。
+///
+/// 存在理由：要验证"格式不兼容时拒绝打开"，就必须先造出一个不兼容的库 ——
+/// 而 `open` 一旦校验失败就不会让你改回去。本函数单独打开 redb 写一个键，
+/// 不经过任何校验。
+///
+/// 用法：先 `Store::open` 建库并 **drop**（释放锁），再调本函数改写，再 `open` 观察。
+#[doc(hidden)]
+pub fn set_meta_for_test(dir: &Path, key: &str, value: &str) -> Result<()> {
+    let db_path = if dir.is_dir() {
+        dir.join("taodb.redb")
+    } else {
+        dir.to_path_buf()
+    };
+    let db = Database::create(&db_path)?;
+    let txn = db.begin_write()?;
+    {
+        let mut meta = txn.open_table(TABLE_META)?;
+        meta.insert(key.as_bytes(), value.as_bytes())?;
+    }
+    txn.commit()?;
+    Ok(())
+}
+
+/// **仅供测试**：读出库的 meta 表全部键值。
+#[doc(hidden)]
+pub fn read_meta_for_test(dir: &Path) -> Result<Vec<(String, String)>> {
+    let db_path = if dir.is_dir() {
+        dir.join("taodb.redb")
+    } else {
+        dir.to_path_buf()
+    };
+    let db = Database::create(&db_path)?;
+    let txn = db.begin_read()?;
+    let table = txn.open_table(TABLE_META)?;
+    let mut out = Vec::new();
+    for item in table.iter()? {
+        let (k, v) = item?;
+        out.push((
+            String::from_utf8_lossy(k.value()).to_string(),
+            String::from_utf8_lossy(v.value()).to_string(),
+        ));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// **仅供测试**：删除 meta 表的一个键。返回是否确实删掉了。
+///
+/// 用于模拟"v1.9 及更早写入的库"（当时 meta 表里没有任何键）——
+/// 否则 `Store::open` 会自动补写，无法构造出 legacy 状态。
+#[doc(hidden)]
+pub fn remove_meta_for_test(dir: &Path, key: &str) -> Result<bool> {
+    let db_path = if dir.is_dir() {
+        dir.join("taodb.redb")
+    } else {
+        dir.to_path_buf()
+    };
+    let db = Database::create(&db_path)?;
+    let txn = db.begin_write()?;
+    let removed = {
+        let mut meta = txn.open_table(TABLE_META)?;
+        meta.remove(key.as_bytes())?.is_some()
+    };
+    txn.commit()?;
+    Ok(removed)
 }
 
 impl Drop for Store {
