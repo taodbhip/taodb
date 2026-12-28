@@ -69,13 +69,20 @@ fn make_constraint(text: &str, time_ns: i64, containers: Vec<&str>, floor: f32) 
 
 #[test]
 fn a01_is_constraint_boundary() {
-    // [OK] floor=0.49 不是约束；floor=0.5 是约束
+    // v1.21: energy_floor 不再自动把叙事记忆变成约束；只有显式 memory_type=Constraint 才是约束
     let mut m_below = Memory::from_text("x");
     m_below.energy_floor = 0.49;
     assert!(!m_below.is_constraint());
     let mut m_at = Memory::from_text("x");
     m_at.energy_floor = 0.5;
-    assert!(m_at.is_constraint());
+    assert!(
+        !m_at.is_constraint(),
+        "floor alone must not create a constraint (v1.21)"
+    );
+    let mut m_explicit = Memory::from_text("x");
+    m_explicit.energy_floor = 0.5;
+    m_explicit.memory_type = MemoryType::Constraint;
+    assert!(m_explicit.is_constraint());
 }
 
 #[test]
@@ -1078,47 +1085,31 @@ fn i02_bulk_500_memories_recall() {
 
 #[test]
 fn j01_mcp_memorize_senses_schema_impl_match() {
-    // [REGRESSION] schema 改成 array of string 后，memorize 实现也要兼容
-    // 用静态分析检查实现是否处理 array 输入
+    // [REGRESSION v2] schema / implementation must both accept senses as array of strings.
+    // The old 11-tool dispatch became the 7 core tools + legacy aliases (taodb_memorize → taodb_remember).
     let mcp_src = std::fs::read_to_string("src/mcp.rs").unwrap();
 
-    // 1. 确认 schema 是 array of string（修复已生效）
-    let has_array_schema = mcp_src.contains(r#""senses":{"type":"array","items":{"type":"string"}}"#);
-    assert!(has_array_schema, "schema 应是 array of string");
+    // 1. schema declares senses as array of strings (both taodb_recall anchor mode and taodb_remember)
+    assert!(
+        mcp_src.contains(r#""senses":{"type":"array","items":{"type":"string"}"#),
+        "schema 应是 array of string"
+    );
 
-    // 2. 找到 memorize dispatch 分支（L128-256），检查 senses 处理
-    //    关键看 L221 附近的代码 —— 应该用 as_array() / str_list()，不能是 as_str()
-    let dispatch_start = mcp_src.find("\"taodb_memorize\" => {").expect("memorize dispatch");
-    // 取 memorize 分支到下一个 handler 之间的代码
-    let next_handler = mcp_src[dispatch_start..]
-        .find("\"taodb_recall\" => {")
-        .map(|i| dispatch_start + i)
-        .unwrap_or(mcp_src.len());
-    let memorize_block = &mcp_src[dispatch_start..next_handler];
-
-    println!("[REGRESSION] memorize dispatch 分支 senses 处理代码：");
-    for line in memorize_block.lines() {
-        if line.contains("senses") || line.contains("as_str") || line.contains("as_array") {
-            println!("  {}", line.trim());
-        }
-    }
-
-    // 修复期望：memorize 分支里有这段代码：
-    //   if let Some(senses_arr) = args.get("senses").and_then(|v| v.as_array()) {
-    //       mem.senses = senses_arr.iter().filter_map(...).map(|s| SenseAnchor {...}).collect();
-    //   }
-    // 当前 bug 仍然在：仍然用 as_str() + serde_json::from_str::<Vec<SenseAnchor>>
-    let uses_as_array_on_senses = memorize_block
+    // 2. implementation handles senses array input (not as_str) — the main path validates via as_array()
+    let uses_as_array_on_senses = mcp_src
         .lines()
         .filter(|l| l.contains("senses") && l.contains("as_array"))
         .count()
         > 0;
-
-    println!("[REGRESSION] memorize 分支: as_array()={}", uses_as_array_on_senses);
-
     assert!(
         uses_as_array_on_senses,
-        "[REGRESSION] memorize dispatch 应该用 as_array() 处理 array of string schema（主路径）"
+        "[REGRESSION] remember/alias should use as_array() for the senses array schema"
+    );
+
+    // 3. legacy alias taodb_memorize must still be dispatched to the remember handler
+    assert!(
+        mcp_src.contains(r#""taodb_memorize""#),
+        "legacy alias taodb_memorize must stay callable"
     );
 }
 

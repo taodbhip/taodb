@@ -1,9 +1,9 @@
 [package]
 name = "taodb"
-version = "1.20.1"
+version = "2.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Memory for AI Creators — persistent temporal-spatial memory engine for LLM agents, MCP + HTTP dual protocols"
+description = "Local-first, evidence-first memory infrastructure for LLM agents — JSON-envelope schema v2, MCP stdio + optional HTTP, daemon, team ACL"
 license = "MIT"
 repository = "https://github.com/taodbhip/taodb"
 authors = ["taodb contributors"]
@@ -21,7 +21,7 @@ rand = "0.9"
 anyhow = "1"
 parking_lot = "0.12"
 axum = "0.7"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 clap = { version = "4", features = ["derive"] }
 crc32fast = "1.5.0"
 redb = "4.1.0"
@@ -29,6 +29,10 @@ rmcp = { version = "1.8.0", default-features = false, features = ["server", "mac
 
 [dev-dependencies]
 tempdir = "0.3"
+bincode = "1.3"
+redb = "4.1.0"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 
 [profile.release]
 opt-level = 3

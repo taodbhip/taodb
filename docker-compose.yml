@@ -1,19 +1,34 @@
-# TaoDB self-host deployment
+# TaoDB self-host deployment (HTTP API is optional; MCP stdio needs no server)
+#
+# Editions: Community (free) / Team / Enterprise. Team features (teams, sharing, ACL, tenant audit)
+# require a commercial license: set TAODB_LICENSE in .env, or put license.key into /data.
+# See COMMERCIAL.md and docs/en/pricing.md.
 #
 # Quick start:
-#   docker-compose up -d
-#
-# Then create a user and start using:
+#   export TAODB_ADMIN_TOKEN="$(openssl rand -hex 24)"
+#   docker compose up -d
 #   curl -X POST http://localhost:8765/v1/users \
-#     -H "x-api-token: tk_admin" \
+#     -H "x-api-token: $TAODB_ADMIN_TOKEN" -H 'content-type: application/json' \
 #     -d '{"user_id":"me","email":"me@example.com"}'
+#   # save the returned api_token (shown once, stored hashed); then create a project:
+#   curl -X POST http://localhost:8765/v1/projects \
+#     -H "x-api-token: <your user api_token>" \
+#     -H 'content-type: application/json' -d '{"project_id":"demo","name":"Demo"}'
+#
+# There is NO default admin token. TAODB_ADMIN_TOKEN is required here;
+# alternatively remove --admin-token and read the generated token from `docker compose logs`.
+# Binding 0.0.0.0 exposes the API to your Docker network; put a TLS reverse proxy in front for any non-local use.
 
 services:
   taodb:
     image: ghcr.io/taodbhip/taodb:latest
-    command: serve --addr 0.0.0.0:8765 --data /data --admin-token ${TAODB_ADMIN_TOKEN:-tk_admin}
+    command: serve --addr 0.0.0.0:8765 --data /data --admin-token ${TAODB_ADMIN_TOKEN:?set TAODB_ADMIN_TOKEN in .env}
     ports:
       - "8765:8765"
+    environment:
+      # Commercial Edition license: inline key, or mount /data/license.key (see COMMERCIAL.md / docs/*/pricing.md).
+      TAODB_LICENSE: ${TAODB_LICENSE:-}
+      TAODB_LICENSE_FILE: ${TAODB_LICENSE_FILE:-}
     volumes:
       - taodb-data:/data
     restart: unless-stopped

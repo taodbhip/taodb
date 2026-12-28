@@ -414,12 +414,12 @@ fn deep_12_http_api_response_shapes() {
         .unwrap_or(api_src.len());
     let constraints_body = &api_src[constraints_handler..constraints_handler + constraints_end];
     assert!(
-        !constraints_body.contains("\"memories\": memories"),
-        "HTTP constraints handler 不应 dump 原始 Memory"
+        constraints_body.contains("constraint_memory_json"),
+        "HTTP constraints handler 应通过剪枝函数返回轻量对象（不 dump 原始 Memory）"
     );
     assert!(
-        constraints_body.contains("\"id\":"),
-        "HTTP handler 应返回剪枝后的轻量对象"
+        constraints_body.contains("\"total\"") && constraints_body.contains("\"truncated\""),
+        "HTTP constraints 响应应包含 total/truncated 截断元信息"
     );
 }
 

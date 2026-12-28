@@ -54,6 +54,18 @@ fn corrupt(dir: &Path, seed: u64) -> usize {
             bytes[off + i] = 0xA5;
         }
     }
+    // v1.21: DB layout grew (insertion_order + derived meta), so a single random page
+    // often lands in free space and is silently recovered. Corrupt 4 spread pages.
+    let stride = (pages / 4).max(1);
+    for k in 1..=3usize {
+        let pg2 = (pg + k * stride) % pages;
+        let off2 = pg2 * 4096 + ((st >> (k * 5)) as usize % 4032);
+        for i in 0..64usize {
+            if off2 + i < bytes.len() {
+                bytes[off2 + i] = 0xA5;
+            }
+        }
+    }
     std::fs::write(&path, &bytes).unwrap();
     pg
 }

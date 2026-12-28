@@ -16,3 +16,8 @@ target.taodb
 
 # WorkBuddy local session memory
 .workbuddy/
+
+# Internal working reports / evidence / tool caches (not part of the public release)
+/deliverables/
+.scratch/
+.pnpm-store/

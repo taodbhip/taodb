@@ -181,9 +181,28 @@ fn superseded_memory_is_discounted_deterministically() {
         },
         body_state: None,
     };
-    let w = taodb::recall::recall_multidimensional(&store, &query, 10, 30, 0.0, &["地".into()]);
+    // v1.21: 默认排除；历史视图（include_superseded=true）保留并折扣
+    let w_default = taodb::recall::recall_multidimensional(&store, &query, 10, 30, 0.0, &["地".into()]);
+    assert!(
+        !w_default.memories.iter().any(|m| m.id.to_string() == sid),
+        "默认召回必须排除被取代目标"
+    );
+    let w = taodb::recall::recall_multidimensional_with_options(
+        &store,
+        &query,
+        10,
+        30,
+        0.0,
+        &["地".into()],
+        taodb::Order::Chronological,
+        None,
+        true,
+    );
     let ids: Vec<String> = w.memories.iter().map(|m| m.id.to_string()).collect();
-    assert!(ids.contains(&sid), "被取代的记忆仍在结果集里（保留历史）");
+    assert!(
+        ids.contains(&sid),
+        "include_superseded=true 时被取代的记忆仍在结果集里（保留历史）"
+    );
 
     assert!(w.memories.iter().any(|m| m.id.to_string() == sid));
     let why = w
@@ -241,10 +260,23 @@ fn supersession_shares_containers_with_original() {
         },
         body_state: None,
     };
-    let window = taodb::recall::recall_window(&store, &query, 10);
+    let window = taodb::recall::recall_multidimensional_with_options(
+        &store,
+        &query,
+        10,
+        30,
+        0.0,
+        &[],
+        taodb::Order::Chronological,
+        None,
+        true,
+    );
     let texts: Vec<String> = window.memories.iter().map(|m| m.events[0].what.clone()).collect();
     assert!(texts.iter().any(|t| t.contains("200 on success")));
     assert!(texts.iter().any(|t| t.contains("[SUPERSEDED")));
+    // 默认视图两者都不出现
+    let default_view = taodb::recall::recall_window(&store, &query, 10);
+    assert!(default_view.memories.is_empty(), "默认视图不返回失效历史");
 }
 
 #[test]

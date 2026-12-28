@@ -1,0 +1,36 @@
+{
+  "name": "taodb-dsh-mcp",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Connects the local taodb memory engine to DeepSeek Harness over MCP stdio (7 core tools, legacy names aliased) and injects a token-budgeted constraint brief as untrusted context when a non-subagent agent is created (host brief hook). Requires the local taodb binary.",
+  "license": "MIT",
+  "type": "module",
+  "icon": "./integrations/dsh/icon.svg",
+  "exports": {
+    ".": "./integrations/dsh/host/index.js",
+    "./host": "./integrations/dsh/host/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./integrations/dsh/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "package.json",
+    "locale/*.json",
+    "integrations/dsh/cordis.patch.yml",
+    "integrations/dsh/host",
+    "integrations/dsh/icon.svg",
+    "integrations/dsh/docs",
+    "integrations/dsh/README.md"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
+  "scripts": {
+    "test:dsh-host": "node integrations/dsh/host/test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./integrations/dsh/cordis.patch.yml"
+    }
+  }
+}

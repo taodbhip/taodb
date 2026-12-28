@@ -107,10 +107,33 @@ TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
 info "下载 ${ARCHIVE}..."
+DOWNLOAD_OK=0
 if command -v curl &>/dev/null; then
-  curl -fsSL "$URL" -o "${TMPDIR}/${ARCHIVE}"
-else
-  wget -q "$URL" -O "${TMPDIR}/${ARCHIVE}"
+  if curl -fsSL "$URL" -o "${TMPDIR}/${ARCHIVE}"; then DOWNLOAD_OK=1; fi
+elif command -v wget &>/dev/null; then
+  if wget -q "$URL" -O "${TMPDIR}/${ARCHIVE}"; then DOWNLOAD_OK=1; fi
+fi
+
+# ── 回退：该 release 没有对应平台的预编译包时，用 cargo 从源码安装 ──
+if [[ "$DOWNLOAD_OK" != "1" ]]; then
+  warn "未找到预编译包 ${ARCHIVE}（${VERSION} / ${TARGET}），改为从源码构建安装。"
+  if ! command -v cargo &>/dev/null; then
+    error "未找到预编译包，且本机没有 cargo。请安装 Rust 工具链（https://rustup.rs）后重试，或用 --version 指定提供预编译包的版本。"
+  fi
+  info "cargo install --git https://github.com/${REPO}.git --tag ${VERSION} --root ${PREFIX} --locked taodb"
+  if ! cargo install --git "https://github.com/${REPO}.git" --tag "${VERSION}" --root "${PREFIX}" --locked taodb; then
+    error "从源码安装失败（需要 Rust >= 1.89；或该 tag 不存在）。"
+  fi
+  if "${BIN_DIR}/taodb" --help &>/dev/null; then
+    VER=$("${BIN_DIR}/taodb" --version 2>/dev/null || echo "${VERSION}")
+    info "从源码安装完成 — ${GREEN}${VER}${RESET}"
+    echo ""
+    echo "开始使用:"
+    echo "  cd your-project"
+    echo "  taodb init"
+    exit 0
+  fi
+  error "二进制验证失败"
 fi
 
 # ── 校验和（如果有 checksums.txt） ──

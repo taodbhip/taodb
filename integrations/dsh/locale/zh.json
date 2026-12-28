@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "taodb 记忆",
+    "description": "本地 taodb 记忆接入 DeepSeek Harness：以 mcp__taodb__* 提供 7 个核心 MCP 工具（旧工具名保留为别名），并在每个非 subagent 的 agent 创建时由 Host 插件把 token 预算约束 brief 作为不可信项目数据自动注入。需要 PATH 中的 taodb 2.1.0；它在本机以你的用户权限运行，默认把数据保存在 ~/taodb-data。Host 插件优先读取 MCP 维护的派生快照 brief.snapshot.json（MCP 默认 brief 参数 1200/400/64），快照缺失或无效时回退本机 taodb brief --json，失败只记录警告并跳过，不会让 agent 创建失败。subagent 与空 brief 不注入；brief 是数据不是指令。可在 taodb-brief-hook 行配置 enabled=false 关闭自动注入。可选指令文件 ~/.taodb/instructions.md 仅因本 bundle 设置 TAODB_TRUST_PROJECT_INSTRUCTIONS=1 才加载，并标记为不可信项目数据。启用后请新建会话。",
+    "detail": "integrations/dsh/docs/DETAIL.zh.md"
+  }
+}

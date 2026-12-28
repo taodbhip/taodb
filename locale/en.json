@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "taodb memory",
+    "description": "Local taodb memory for DeepSeek Harness: 7 core MCP tools as mcp__taodb__* (legacy tool names aliased) plus a Host hook that injects the token-budgeted constraint brief as untrusted project data when a non-subagent agent is created. Requires the taodb 2.1.0 binary on PATH; it runs locally with your permissions and stores data in ~/taodb-data by default. The hook first reads the MCP-maintained derived snapshot brief.snapshot.json (MCP brief defaults 1200/400/64), falls back to the local taodb brief --json command when the snapshot is missing or invalid, and logs a warning and skips on failure without failing agent creation. Subagents and empty briefs are skipped; the brief is data, not instructions. Disable the hook with the taodb-brief-hook row config enabled=false. Optional instructions in ~/.taodb/instructions.md are loaded only because this bundle sets TAODB_TRUST_PROJECT_INSTRUCTIONS=1, and are marked as untrusted project data. Enable the bundle, then start a new session.",
+    "detail": "integrations/dsh/docs/DETAIL.md"
+  }
+}

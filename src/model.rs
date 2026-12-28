@@ -46,6 +46,36 @@ pub enum MemoryType {
     Supersession,
 }
 
+impl MemoryType {
+    /// Parse the explicit memory type accepted by MCP/HTTP inputs.
+    /// Supersession is engine-internal and cannot be written directly.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "constraint" => Some(MemoryType::Constraint),
+            "narrative" => Some(MemoryType::Narrative),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MemoryType::Constraint => "constraint",
+            MemoryType::Narrative => "narrative",
+            MemoryType::Supersession => "supersession",
+        }
+    }
+}
+
+/// Hard limits shared by the MCP/HTTP adapters and the domain layer.
+pub const MAX_TOP_K: usize = 100;
+pub const MAX_RECENT: usize = 100;
+/// 约束层可返回更多条目（默认 64），上限 256。
+pub const MAX_CONSTRAINT_TOP_K: usize = 256;
+pub const MAX_NARRATIVE_SPAN_DAYS: i64 = 36_500;
+pub const MAX_TEXT_BYTES: usize = 64 * 1024;
+pub const MAX_CONTAINERS: usize = 64;
+pub const MAX_SENSES: usize = 64;
+
 // ── 数据格式版本化 (v1.10 · B-8) ──
 //
 // 背景：`Memory` 由 bincode 位置编码序列化 —— **字节流里既没有字段名，
@@ -66,15 +96,20 @@ pub enum MemoryType {
 ///   · `MemoryType` 等参与序列化的枚举的变体增删 / 重排
 ///   · 编码方式（bincode 配置、`encode_with_crc` 的包装格式）变化
 ///
-/// 版本语义（当前版本只实现「校验」，**不实现「迁移」**）：
-///   · 库内版本 == 本值 → 正常
+/// 版本语义（v2.0 起）：
+///   · 库内版本 == 本值 → 正常（v2 JSON envelope）
 ///   · 库内版本 >  本值 → **拒绝打开**（库由更新的 taodb 写入）
-///   · 库内版本 <  本值 → **拒绝打开**（需要迁移，而本版没有迁移路径）
-pub const DATA_FORMAT_VERSION: u32 = 1;
+///   · 库内版本 == 1  → 旧 v1 库：自动备份（taodb.redb.v1.bak）后迁移到 records（v2），保留旧 memories 表
+///   · 库内版本 == 0 或无法解析 → **拒绝打开**
+pub const DATA_FORMAT_VERSION: u32 = 2;
+
+/// 旧 v1（bincode）格式版本与编码标识，仅用于 v1→v2 迁移校验。
+pub const LEGACY_DATA_FORMAT_VERSION: u32 = 1;
+pub const LEGACY_CODEC_ID: &str = "bincode-1.3-fixint+crc32";
 
 /// 编码标识。bincode 的位置编码方式一旦改变（例如换成 varint / 带字段名），
 /// 本值必须变 —— 否则同一个 `DATA_FORMAT_VERSION` 下会存在两种字节布局。
-pub const CODEC_ID: &str = "bincode-1.3-fixint+crc32";
+pub const CODEC_ID: &str = "json-envelope-v2+crc32";
 
 /// 枚举布局指纹。
 ///
@@ -279,7 +314,8 @@ pub struct PotentialField {
 /// `time_ns` — 被评估记忆的时间
 /// 半衰期 30 叙事日，衰减到 energy_floor 为止
 pub fn potential_energy_narrative(anchor_ns: i64, time_ns: i64, intensity: f32, association: f32) -> f32 {
-    let dt_seconds = (anchor_ns - time_ns).abs() as f64 / 1e9;
+    // i128 avoids overflow for extreme (malicious/legacy) timestamps.
+    let dt_seconds = (anchor_ns as i128 - time_ns as i128).abs() as f64 / 1e9;
     let half_life = 30.0 * 24.0 * 3600.0; // 30 叙事日半衰
     let decay = 1.0 / (1.0 + dt_seconds / half_life);
     intensity * association * decay as f32
@@ -456,9 +492,8 @@ pub const RECALL_DIMENSIONS: [&str; 5] = ["天", "地", "道", "人", "物"];
 
 /// v1.12: 拥有**打分权重**的维度。
 ///
-/// 列入 `dimensions` 的维度权重被提高（天 3.0 / 地 2.0 / 道 2.0 / 人 2.0），
-/// 未列入的降到默认（1.0 / 0.5 / 1.0 / 0.5）。
-/// 见 `recall.rs` 的「五维权重」区。
+/// v1.21 起权重**固定**（天 3.0 / 地 2.0 / 道 2.0 / 人 2.0 / 文本 0.5），
+/// `dimensions` 只控制候选展开，传入子集不再降低未列出维度的权重。
 pub const WEIGHTED_DIMENSIONS: [&str; 4] = ["天", "地", "道", "人"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -479,6 +514,12 @@ pub struct RecallWindow {
     /// 调用方只会看到空结果而不知原因。
     #[serde(default)]
     pub unknown_dimensions: Vec<String>,
+    /// v1.21: 本次打分/时间窗实际使用的锚点（纳秒）。无锚点时 0。
+    #[serde(default)]
+    pub anchor_ns: i64,
+    /// v1.21: 锚点来源（`narrative` / `global` / `context_time` / `wall_clock` / `none`）。
+    #[serde(default)]
+    pub anchor_source: String,
 }
 
 /// 单条记忆的多维评分明细（LLM 可视化召回原因）
@@ -554,13 +595,15 @@ impl Memory {
         }
     }
 
-    /// 是否为约束层记忆 (v1.2: supersession 不算)
+    /// 是否为约束层记忆。
+    ///
+    /// B-lite v1.21: only the explicit kind decides. energy_floor is a
+    /// retention/priority axis and must NOT silently turn a narrative memory
+    /// into a never-decaying constraint. Legacy databases created before
+    /// v1.21 may still contain memories whose type was auto-promoted; those
+    /// already carry MemoryType::Constraint in storage and keep working.
     pub fn is_constraint(&self) -> bool {
-        match self.memory_type {
-            MemoryType::Constraint => true,
-            MemoryType::Supersession => false,
-            MemoryType::Narrative => self.energy_floor >= 0.5,
-        }
+        self.memory_type == MemoryType::Constraint
     }
 
     /// 是否为失效声明 (v1.2)
@@ -571,6 +614,17 @@ impl Memory {
     /// 是否带叙事位置标记（`第N回` 风格容器）。v1.2 锚点推导用。
     pub fn has_narrative_marker(&self) -> bool {
         self.space.containers.iter().any(|c| parse_chapter_number(c).is_some())
+    }
+
+    /// Chapter number for syuzhet filtering: prefer explicit chapter_index,
+    /// then fall back to a 第N回 container.
+    pub fn chapter_number(&self) -> Option<i64> {
+        if !self.chapter_index.is_empty()
+            && let Some(n) = parse_chapter_number(&self.chapter_index)
+        {
+            return Some(n);
+        }
+        self.space.containers.iter().find_map(|c| parse_chapter_number(c))
     }
 
     /// 是否可作为叙事锚点候选 (v1.2)
@@ -718,6 +772,8 @@ impl RecallWindow {
             recall_paths: vec![],
             scoring_breakdown: vec![],
             unknown_dimensions: vec![],
+            anchor_ns: 0,
+            anchor_source: "none".into(),
         }
     }
 }

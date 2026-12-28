@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <rect width="640" height="360" rx="20" fill="#f3f5f9"/>
+  <rect x="56" y="68" width="204" height="224" rx="24" fill="#ffffff" stroke="#b7c3d2" stroke-width="2"/>
+  <rect x="84" y="102" width="148" height="38" rx="13" fill="url(#taodb-preview-layer)"/>
+  <circle cx="106" cy="121" r="5" fill="#ffffff" fill-opacity="0.95"/>
+  <rect x="120" y="116" width="88" height="10" rx="5" fill="#ffffff" fill-opacity="0.92"/>
+  <rect x="84" y="152" width="148" height="38" rx="13" fill="#9cc5ef"/>
+  <circle cx="106" cy="171" r="5" fill="#ffffff" fill-opacity="0.95"/>
+  <rect x="120" y="166" width="68" height="10" rx="5" fill="#ffffff" fill-opacity="0.85"/>
+  <rect x="84" y="202" width="148" height="38" rx="13" fill="#cfe3f7"/>
+  <circle cx="106" cy="221" r="5" fill="#247bbf"/>
+  <rect x="120" y="216" width="48" height="10" rx="5" fill="#7b8b9f" fill-opacity="0.55"/>
+  <path d="M286 140h66m-12-10 12 10-12 10" fill="none" stroke="#247bbf" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M352 222h-66m12-10-12 10 12 10" fill="none" stroke="#7b8b9f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="380" y="68" width="204" height="224" rx="24" fill="#ffffff" stroke="#b7c3d2" stroke-width="2"/>
+  <rect x="408" y="102" width="148" height="54" rx="16" fill="#e4edf8"/>
+  <circle cx="438" cy="129" r="5" fill="#247bbf"/>
+  <circle cx="462" cy="129" r="5" fill="#7fb4ee"/>
+  <circle cx="486" cy="129" r="5" fill="#c3ddf7"/>
+  <rect x="424" y="178" width="132" height="42" rx="13" fill="url(#taodb-preview-tool)"/>
+  <circle cx="448" cy="199" r="5" fill="#ffffff" fill-opacity="0.95"/>
+  <rect x="462" y="194" width="72" height="10" rx="5" fill="#ffffff" fill-opacity="0.9"/>
+  <rect x="424" y="232" width="104" height="32" rx="11" fill="#e4edf8"/>
+  <circle cx="444" cy="248" r="4" fill="#247bbf"/>
+  <rect x="456" y="244" width="54" height="8" rx="4" fill="#7b8b9f" fill-opacity="0.5"/>
+  <defs>
+    <linearGradient id="taodb-preview-layer" x1="84" y1="102" x2="232" y2="140" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67c7fe"/>
+      <stop offset="1" stop-color="#3f77d8"/>
+    </linearGradient>
+    <linearGradient id="taodb-preview-tool" x1="424" y1="178" x2="556" y2="220" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3f77d8"/>
+      <stop offset="1" stop-color="#247bbf"/>
+    </linearGradient>
+  </defs>
+</svg>

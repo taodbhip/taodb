@@ -150,7 +150,7 @@ fn mcp_surface_exposes_both_estimates() {
         "stats 必须同时暴露磁盘字节口径（否则无法对照）"
     );
     assert!(
-        mcp.contains("self.store.bincode_bytes_estimate()"),
-        "必须真正调用，而不是写死数值"
+        mcp.contains("store.bincode_bytes_estimate()") && mcp.contains("store.memory_bytes_estimate()"),
+        "必须真正调用 store 的估算方法，而不是写死数值"
     );
 }

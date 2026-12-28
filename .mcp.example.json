@@ -2,10 +2,15 @@
   "mcpServers": {
     "taodb": {
       "command": "./target/release/taodb",
-      "args": ["mcp", "--data", "./taodb-data"],
+      "args": [
+        "mcp",
+        "--data",
+        "./taodb-data"
+      ],
       "env": {
         "TAODB_USER": "default",
-        "TAODB_PROJECT": "default"
+        "TAODB_PROJECT": "default",
+        "TAODB_TRUST_PROJECT_INSTRUCTIONS": "1"
       }
     }
   }

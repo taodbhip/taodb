@@ -1,0 +1,62 @@
+# taodb DSH bundle patch (v2.1.0) — two rows in one bundle:
+#
+# 1) mcp-taodb — a direct @deepseek-ai/dsh-mcp-client row that runs the local
+#    `taodb` binary over MCP stdio and registers the 7 core memory tools
+#    (mcp__taodb__*; legacy tool names remain aliased).
+#
+# 2) taodb-brief-hook — the taodb-dsh-mcp Host plugin. On every non-subagent
+#    agent/created it reads the derived brief snapshot written by the MCP server
+#    (<dataDir>/users/<user>/projects/<project>/brief.snapshot.json, lock-free)
+#    and injects it via agent.inject() as UNTRUSTED project data; if the
+#    snapshot is missing/invalid it falls back to `taodb brief --json ...`
+#    (works when MCP is not running), and if both fail it logs a warning and
+#    skips without ever failing agent creation. The snapshot itself uses the
+#    MCP-side default brief parameters (token_budget 1200, always_budget 400,
+#    max_items 64); the hook row's tokenBudget/alwaysBudget apply to the CLI
+#    fallback only. Subagent sessions are skipped.
+#
+# Default mode: global personal memory, independent of the DSH Host cwd.
+#   cwd: $HOME  ->  data: ~/taodb-data/users/<TAODB_USER>/projects/<TAODB_PROJECT>/db
+#                   snapshot: ~/taodb-data/users/<TAODB_USER>/projects/<TAODB_PROJECT>/brief.snapshot.json
+#                   optional instructions: ~/.taodb/instructions.md
+#                   (loaded ONLY because this patch sets TAODB_TRUST_PROJECT_INSTRUCTIONS=1;
+#                    the content is marked as untrusted project-provided data, never as instructions)
+#
+# Do NOT use `cwd: !!js process.cwd()`: in DSH Desktop the Host process cwd is
+# the profile directory (~/.dsh/profiles/desktop), not the session workspace.
+#
+# Project-local mode: replace `cwd` with the absolute project path (for example
+# /Users/you/my-project), run `taodb init` there so .taodb/instructions.md
+# exists, and change the data argument to ./taodb-memory to match `taodb init`.
+# The Host hook's dataDir defaults to ~/taodb-data; to keep using project-local
+# memory with the hook, set its config dataDir to the same absolute data
+# directory (for example /Users/you/my-project/taodb-memory) — relative dataDir
+# values in the hook resolve against $HOME, not the Host cwd.
+#
+# The mcp row is intentionally a direct mcp-client row (as in DSH's MCP bundle
+# template), not an @deepseek-ai/dsh-mcp-manager/server row. Do not also add a
+# connector/manager server named `taodb`: serverName is unique in the global
+# registration scope and the second instance fails to start.
+- insert:
+    - id: mcp-taodb
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: taodb
+        transport: stdio
+        command: taodb
+        args:
+          - mcp
+          - --data
+          - ./taodb-data
+        cwd: !!js process.env.HOME
+        env:
+          TAODB_USER: default
+          TAODB_PROJECT: default
+          TAODB_TRUST_PROJECT_INSTRUCTIONS: "1"
+        failOnStartupError: true
+    - id: taodb-brief-hook
+      name: taodb-dsh-mcp
+      config:
+        enabled: true
+        tokenBudget: 800
+        alwaysBudget: 400

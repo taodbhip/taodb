@@ -156,7 +156,8 @@ fn dim07_object_dimension_has_no_scoring_weight() {
     let (s, _d) = store();
     let a_id = seed(&s);
 
-    // 只激活「物」→ 天/地/道/人 全部未被列出 → 权重落回默认（w_time = 1.0）
+    // v1.21 固定权重：dimensions 只控制候选展开，不再改变打分权重。
+    // 只激活「物」→ 时间权重仍为 3.0（锚点即 A 自己，dt=0）
     let solo = run(&s, &["物"], &["物件:筑"]);
     let st = solo
         .scoring_breakdown
@@ -164,12 +165,12 @@ fn dim07_object_dimension_has_no_scoring_weight() {
         .find(|b| b.memory_id == a_id)
         .expect("A 记忆应被物维召回到");
     assert!(
-        (st.narrative_proximity - 1.0).abs() < 1e-3,
-        "只传「物」时时间权重应为默认 1.0（锚点即 A 自己，dt=0），实际 {:.4}",
+        (st.narrative_proximity - 3.0).abs() < 1e-3,
+        "v1.21 固定权重：只传「物」时时间权重仍为 3.0，实际 {:.4}",
         st.narrative_proximity
     );
 
-    // 显式激活「天」→ w_time = 3.0
+    // 显式激活「天」→ 同样 w_time = 3.0（不再降权）
     let with_tian = run(&s, &["天", "地", "道", "人", "物"], &["物件:筑"]);
     let st2 = with_tian
         .scoring_breakdown
@@ -183,8 +184,8 @@ fn dim07_object_dimension_has_no_scoring_weight() {
     );
 
     assert!(
-        st2.narrative_proximity > st.narrative_proximity,
-        "「物」没有自己的打分分量：列出它不会给物件记忆加权，反而让未列出的维度降权"
+        (st2.narrative_proximity - st.narrative_proximity).abs() < 1e-6,
+        "v1.21：dimensions 只控制候选展开，不再让未列出的维度降权"
     );
 }
 

@@ -127,7 +127,24 @@ fn r6_invalidation_is_structured_and_discounts_target() {
         },
         body_state: None,
     };
-    let w = taodb::recall::recall_multidimensional(&s, &q, 10, 30, 0.0, &["地".into()]);
+    // v1.21: 默认排除被取代目标与 supersession 记录
+    let w_default = taodb::recall::recall_multidimensional(&s, &q, 10, 30, 0.0, &["地".into()]);
+    assert!(
+        !w_default.memories.iter().any(|m| m.id.to_string() == oid),
+        "v1.21 默认召回必须排除被取代目标"
+    );
+    // include_superseded=true 返回历史视图：目标仍带确定性折扣，why 说明降权
+    let w = taodb::recall::recall_multidimensional_with_options(
+        &s,
+        &q,
+        10,
+        30,
+        0.0,
+        &["地".into()],
+        taodb::Order::Chronological,
+        None,
+        true,
+    );
     let why = w
         .scoring_breakdown
         .iter()
