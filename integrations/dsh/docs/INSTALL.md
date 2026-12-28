@@ -6,7 +6,7 @@
 
 本文覆盖三条路径：
 
-- **路径 A**：Git 仓库地址安装：Plugins → 添加插件 → `https://github.com/taodbhip/taodb`。**工作区已实现、待推送**；本轮未做 Git URL 端到端安装，push 后需复测。
+- **路径 A**：Git 仓库地址安装：Plugins → 添加插件 → `https://github.com/taodbhip/taodb`。**已随 v2.1.0 推送并用 Git URL 流程验证**：隔离 profile 中 `dsh plugin add https://github.com/taodbhip/taodb` 成功（profile 依赖 `taodb-dsh-mcp: github:taodbhip/taodb`；`--dump-config` 出现 `mcp-taodb` + `taodb-brief-hook`；web 启动日志含 `[taodb-hook] ready` 与 `[mcp] taodb v2 ready`）。说明：发布时验证机直连 github.com 不稳定，git 拉取通过同内容的本地镜像（commit `8257621` = 远端 `main`/`v2.1.0`）完成；纯公网传输以你的网络为准。
 - **路径 B**：本地目录安装：Plugins → 添加插件 → 本机仓库根目录（免 push；隔离 profile 的 `dsh plugin add`、`--dump-config`、启动与真实 headless 会话已实测）。
 - **路径 C**：不安装插件包，用实验性 **Connectors** UI 直接加一个本地 MCP 服务器。**只有 MCP 7 工具，没有 Host 自动 brief hook**。
 

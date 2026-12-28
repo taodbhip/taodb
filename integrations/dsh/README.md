@@ -92,7 +92,7 @@
 
 | 路径 | 适用 | 要点 |
 |---|---|---|
-| **A. Git 仓库地址** | 根 `package.json`/`locale/`/集成改动 push 之后 | Plugins → 添加插件 → 粘贴 `https://github.com/taodbhip/taodb`；DSH 读取根 manifest 的 `dsh.bundle.patch`。**工作区已实现、待推送**；本轮未对 Git URL 做端到端安装（push 后由 lead 复测）。 |
+| **A. Git 仓库地址** | 根 `package.json`/`locale/`/集成改动 push 之后 | Plugins → 添加插件 → 粘贴 `https://github.com/taodbhip/taodb`；DSH 读取根 manifest 的 `dsh.bundle.patch`。**v2.1.0 已推送**；隔离 profile 已用 `dsh plugin add https://github.com/taodbhip/taodb` 验证（依赖 `github:taodbhip/taodb`、两行加载、web 启动 ready；发布机直连 github.com 不稳，git 拉取经同 commit 本地镜像）；本轮未对 Git URL 做端到端安装（push 后由 lead 复测）。 |
 | **B. 本地目录** | 本机使用 / 开发中（无需 push） | Plugins → 添加插件 → 填仓库根绝对路径（如 `/Users/xmfh-1/taodb`），不要选 `integrations/dsh`（本目录无独立 manifest）。等价 CLI 已在隔离 profile 实测：`dsh plugin --profile t3 add /Users/xmfh-1/taodb` → `+ taodb-dsh-mcp link:/Users/xmfh-1/taodb`；app 0.4.0 `--dump-config` 同时出现 `mcp-taodb` 与 `taodb-brief-hook` 两行。 |
 | **C. Connectors UI（无需插件/bundle）** | 只想最快用上 MCP 工具 | Plugins → 实验性插件 → 开启「连接器」→ 连接器 → 自定义 MCP 服务器 → 添加 MCP 服务器，填 `taodb` + `mcp` `--data` `./taodb-data` + 工作目录 `$HOME`。**该路径只提供 MCP 7 工具，不安装 bundle，因此没有 Host 自动 brief hook**；需要自动注入请用路径 A/B。 |
 
@@ -210,7 +210,7 @@ DSH 的 Host 进程 cwd 与“会话工作区”不是一回事：Desktop 实测
 - **注入范围**：仅 DSH 的 `agent/created`（非 subagent）。subagent、其他宿主（Claude Code/Cursor 等）不在此插件范围内；Connectors-only 路径没有自动注入。
 - **不阻塞但可能增加延迟**：CLI 回退在 `agent/created`（串行、被等待）中最多等待 `timeoutMs`（默认 2s）；快照路径是本地文件读取。失败只记日志，不让创建失败。
 - **日志可见性**：DSH 0.4.0-rc.1 的 `ctx.logger` 无默认 console exporter；本插件除调用 `ctx.logger.info/warn` 外把同一行镜像到 stderr。若未来 DSH 挂载 console exporter，可能看到重复行（一行来自 logger、一行来自 stderr 镜像）。
-- **未验证项**：live profile 实际安装（未调用 `plugin_manager`/`install_bundle`，未改 `~/.dsh/profiles/desktop`）；路径 A Git URL 端到端（工作区已实现、待 push，push 后复测）；路径 B/C 的 UI 点击；Web UI 标题/图标/详情页渲染；DSH 0.4.0-rc.1 之外的版本与其他平台（Windows）；同名 `serverName` 双开冲突；daemon-proxy 模式下的快照/注入；长时间/大库快照读取性能。
+- **未验证项**：live profile 实际安装（未调用 `plugin_manager`/`install_bundle`，未改 `~/.dsh/profiles/desktop`）；路径 A 公网直连 Git URL（已用同 commit 本地镜像走通 `dsh plugin add` → 依赖 `github:taodbhip/taodb` → 两行加载 → web 启动；发布机本机 github.com 不可达，纯公网传输未复现）；路径 B/C 的 UI 点击；Web UI 标题/图标/详情页渲染；DSH 0.4.0-rc.1 之外的版本与其他平台（Windows）；同名 `serverName` 双开冲突；daemon-proxy 模式下的快照/注入；长时间/大库快照读取性能。
 - **旧版 taodb**：2.0.0 不写快照，且 MCP 持锁时 CLI 回退会失败；自动 brief 需要 taodb 2.1.0。仅 7 工具 MCP 在 2.0.0 仍可用（v2.0 记录）。
 - 记忆召回质量属于 taodb 引擎本身，不在本 bundle 范围。
 
