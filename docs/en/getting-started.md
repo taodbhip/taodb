@@ -1,13 +1,14 @@
 # Getting Started
 
+> **Status:** this guide describes **v2.0** (schema 2). See [Design Philosophy](philosophy.md), [Architecture and Boundaries](b-lite.md), and [Migrating to v2.0](migration-v2.md) if you are upgrading from v1.21.
+
 ## Prerequisites
 
 - A terminal (macOS or Linux)
-- An MCP-compatible LLM agent: Claude Code, Cursor, Windsurf, or any MCP client
+- An MCP-compatible LLM agent: Claude Code, Cursor, Windsurf, DeepSeek Harness (DSH), or any MCP client
 - No Rust toolchain needed. No API keys. No accounts.
 
-
-> **You do NOT need to configure any server or API.** After `taodb init`, your agent discovers taoDB via `.mcp.json` and communicates over local stdio — zero network, zero tokens.
+> **You do NOT need to configure any server or API.** After `taodb init`, your agent discovers taodb via `.mcp.json` and communicates over local stdio — zero network, zero tokens.
 
 ## Install
 
@@ -20,7 +21,7 @@ This downloads the prebuilt binary for your platform and installs it to `/usr/lo
 Verify:
 
 ```bash
-taodb --version
+taodb --version   # → taodb 2.0.0
 ```
 
 ## Initialize Your Project
@@ -34,23 +35,25 @@ What this creates:
 
 ```
 your-project/
-├── .mcp.json                  # agent auto-discovers taoDB
-├── .taodb/instructions.md     # agent behavior guide (editable, git-tracked)
+├── .mcp.json                  # agent auto-discovers taodb (includes the project-instructions opt-in)
+├── .taodb/instructions.md     # project behavior guide (project-provided data; loaded only when opted in)
 └── taodb-memory/              # where memories live (gitignored)
 ```
 
-`.mcp.json` tells your agent "hey, there's a taoDB MCP server here." `.taodb/instructions.md` tells your agent *how* to use it — what to recall before working, what to memorize after.
+`.mcp.json` tells your agent "hey, there's a taodb MCP server here" and sets `TAODB_TRUST_PROJECT_INSTRUCTIONS=1` in the server environment. `.taodb/instructions.md` tells your agent *how* to use it — what to recall before working, what to memorize after.
 
-You can customize `.taodb/instructions.md` for your project. It's committed to git, so your whole team shares the same memory patterns.
+**Trust boundary:** the project instructions file is loaded only because `taodb init` added that env var, and it is labelled as low-priority project-provided data. If you clone an untrusted repository, review `.mcp.json` and `.taodb/instructions.md` before starting your agent, or remove the env var / file.
+
+You can customize `.taodb/instructions.md` for your project. It can be committed to git so your team shares the same workflow hints.
 
 ## First Session
 
-Restart your agent (Claude Code, Cursor, Windsurf, etc.). The agent detects taoDB via `.mcp.json` and follows the instructions flow:
+Restart your agent (Claude Code, Cursor, Windsurf, DSH, etc.). The agent detects taodb via `.mcp.json` and follows the instructions flow:
 
 **Step 1 — Agent checks memory state**
 
 ```
-Agent calls: taodb_stats
+Agent calls: taodb_maintain(op="stats")   (legacy alias: taodb_stats)
 Result: memory_count = 0
 ```
 
@@ -63,72 +66,92 @@ You say: yes
 
 **Step 3 — Agent reads your files and memorizes key facts**
 
-For each important file, the agent calls `taodb_memorize()`:
+For each important file, the agent calls `taodb_remember()`:
 
 ```json
-// Architecture decisions (permanent)
-taodb_memorize({
+// Invariants (always-tier constraints) — requires confirmed authority
+{
   "text": "Project uses Clean Architecture. Services never access DB directly.",
   "containers": ["architecture", "design-decision"],
-  "energy_floor": 0.7
-})
+  "kind": "constraint", "tier": "always", "memory_type": "constraint",
+  "energy_floor": 0.7,
+  "provenance": {"source": "user_confirmed", "authority": "user_confirmed"}
+}
 
-// Module descriptions (semi-permanent)
-taodb_memorize({
+// Area rule (scoped constraint, default tier)
+{
+  "text": "Auth middleware runs before rate limiting.",
+  "containers": ["module:auth", "rule:ordering"],
+  "memory_type": "constraint", "energy_floor": 0.7
+}
+
+// Module descriptions / decisions (narrative, high retention priority)
+{
   "text": "Auth module handles JWT tokens and OAuth2 flows. Located in src/auth/.",
-  "containers": ["module:auth", "tech-stack"],
-  "energy_floor": 0.5
-})
+  "containers": ["module:auth", "tech-stack"], "kind": "fact", "energy_floor": 0.5
+}
 
-// Existing code files (normal decay, time-indexed)
-taodb_memorize({
+// Existing chapters / code files (normal decay, time-indexed)
+{
   "text": "Chapter 1: Protagonist enters the city, notices guild emblem on gate.",
   "containers": ["chapter", "chapter:1", "scene:city-gate"],
-  "energy_floor": 0.0,
-  "time_ns": 1700000000000000000
-})
+  "energy_floor": 0.0, "time_ns": 1700000000000000000
+}
 ```
 
-**Step 4 — Every session after, context loads automatically**
+The agent passes these arguments to `taodb_remember(...)`. Note the explicit `memory_type`/`kind`: setting `energy_floor: 0.7` on a narrative memory does **not** make it a constraint. `always` tier is reserved for rules with confirmed authority; ordinary area rules default to `scoped`.
+
+**Step 4 — Every session after, recall context**
 
 ```
 Session start:
-  taodb_stats     → "224 memories, container_distribution: module:auth(12), chapter(150)..."
-  taodb_recent(1) → "Last memory: Fixed token rotation race condition in auth.rs"
-  taodb_recall(containers=["<current tags>"], narrative_span_days=5)  → recent context
-  taodb_recall(min_energy=0.3) → permanent knowledge
+  taodb_maintain(op="stats")          → "224 memories, format, audit head, inbox, timelines"
+  taodb_brief(scope_tags=["<tags>"])  → always → scoped rules within a token budget
+  taodb_recall(containers=["<tags>"], narrative_span_days=30, top_k=10) → recent evidence
+  taodb_recall(mode="recent", top_k=1) → last memory by insertion order
+  taodb_get(ids=["01J..."])           → inspect a specific record
 ```
+
+`taodb_brief` reports stale/omitted/truncated items and `expand` IDs, so nothing is silently dropped. `taodb_recall` defaults: `narrative_span_days=30` (0 = unbounded), `top_k=10` (max 100), chronological order, superseded/archived/derived/inbox records excluded. Pass the matching `include_*` flag to view history.
 
 ## Customize Agent Behavior
 
-Edit `.taodb/instructions.md`. The template covers session startup, before-work recall, and after-work memorization. Adapt these sections for your workflow.
+Edit `.taodb/instructions.md`. The template covers session startup, before-work recall, and after-work memorization. Adapt these sections for your workflow. Remember it is only loaded when `TAODB_TRUST_PROJECT_INSTRUCTIONS=1` is present in the MCP env.
 
 Example for a coding project:
 
 ```markdown
 ## Session Startup
-1. taodb_stats
+1. taodb_maintain(op="stats")
 2. If count=0: prompt to import ARCHITECTURE.md, README files, key docs
-3. If count>0: taodb_recent(1) → taodb_recall(containers=['feature:x'], narrative_span_days=14)
+3. If count>0: taodb_brief(scope_tags=['feature:x']); taodb_recall(mode="recent", top_k=1); taodb_recall(containers=['feature:x'], narrative_span_days=14)
 
 ## Before Coding
 taodb_recall(containers=['module:x'], narrative_span_days=30)
-taodb_recall(modules=['architecture'], min_energy=0.5)
+taodb_recall(query='architecture', min_energy=0.5)
 
 ## After Coding
-taodb_memorize(
+taodb_remember(
   text="key decision or change",
-  modules=["affected module", "sprint-N"],
+  containers=["affected module"],
+  kind="decision",
   energy_floor=0.3 if important else 0.0
 )
+# For a rule that must never be violated:
+# taodb_remember(text="rule text", containers=["architecture"], kind="constraint", tier="always", memory_type="constraint", energy_floor=0.7, provenance={"source":"user_confirmed","authority":"user_confirmed"})
+# Invalidate without deleting:
+# taodb_invalidate(op="supersede", memory_id="01J...", reason="replaced")
 ```
 
 ## Troubleshooting
 
-**Agent doesn't use taoDB tools**
+**Agent doesn't use taodb tools**
 - Check `.mcp.json` is valid JSON
 - Check `taodb` is in PATH (`which taodb`)
 - Restart the agent
+
+**Agent ignores `.taodb/instructions.md`**
+- Make sure `TAODB_TRUST_PROJECT_INSTRUCTIONS=1` is in the MCP server env (the `init` template sets it), then restart the agent.
 
 **"taodb memory is empty" every session**
 - Check `taodb-memory/` exists and has files
@@ -141,4 +164,4 @@ xattr -d com.apple.quarantine /usr/local/bin/taodb
 
 ---
 
-**Next:** [Concepts](concepts.md) — understand the memory model.
+**Next:** [Concepts](concepts.md) — understand the v2 memory model · [Usage Guide](usage.md) — workflows · [Migrating to v2.0](migration-v2.md).

@@ -61,6 +61,8 @@
     <span class="separator">|</span>
     <a href="zh/">中文文档</a>
     <span class="separator">|</span>
+    <a href="zh/pricing">定价</a>
+    <span class="separator">|</span>
     <a href="https://github.com/taodbhip/taodb">GitHub</a>
   </nav>
 </header>
@@ -93,7 +95,7 @@
   <p>每次会话从零开始。Claude Code 不记得上周修了什么 bug。Cursor Agent 不知道哪个架构决策导致了今天的代码结构。Windsurf 想不起三个会话前刚踩过的坑。</p>
   <p><strong>这不只是程序员的痛。</strong>写小说的人每次都要重新告诉 agent 主角叫什么、第几回发生了什么。设计师每次都要重新描述设计系统。做视频的人每次都要重新交代客户 brief。</p>
   <p><strong>向量数据库解决不了这个问题。</strong>它们给你"语义相似"的文本——但知道一段代码"关于认证"和知道"我们在 sprint 3 修了 token rotation 的竞态条件，这个修复引入了回归"是两回事。知道一段文本"关于主角"和知道"第 152 回主角发现鼓皮共鸣与矿脉有关"是两回事。</p>
-  <p>LLM 需要的是<strong>记忆</strong>。不是语义搜索。是时空记忆。</p>
+  <p>LLM 需要的是<strong>记忆</strong>。不只是语义搜索，而是证据优先、按时间与空间索引、带显式规则与失效历史的记忆。</p>
 </section>
 
 <section id="before-after">
@@ -126,16 +128,16 @@
       <th></th><th>TaoDB</th><th>向量数据库</th><th>Mem0 / Zep</th>
     </tr>
     <tr>
-      <td>索引</td><td>时间 + 空间 + 感官</td><td>向量相似度</td><td>语义 + 对话</td>
+      <td>索引</td><td>四元时间 + 容器/scope + 能量 + links/失效链 + anchors（+ 确定性词法辅助 + 可选哈希 n-gram hybrid）</td><td>向量相似度</td><td>语义 + 对话</td>
     </tr>
     <tr>
       <td>取回方式</td><td>"auth 模块上周发生了什么"<br>"所有带'涩'感的记忆"</td><td>"和这段文本相似的内容"</td><td>"跟这条消息语义相关"</td>
     </tr>
     <tr>
-      <td>记忆衰减</td><td>有 — 三层能量地板模型</td><td>无</td><td>无</td>
+      <td>记忆衰减</td><td>有 — 能量地板 + 叙事时间衰减；约束显式且不衰减</td><td>无</td><td>无</td>
     </tr>
     <tr>
-      <td>依赖</td><td>零（嵌入式 redb）</td><td>云端 / 重</td><td>PostgreSQL / 云端</td>
+      <td>依赖</td><td>默认路径零依赖（嵌入式 redb）</td><td>云端 / 重</td><td>PostgreSQL / 云端</td>
     </tr>
     <tr>
       <td>使用</td><td><code>taodb init</code> → 重启 agent。完毕。</td><td>注册 → API key → 配 embedding</td><td>注册 → 配数据库</td>
@@ -146,17 +148,41 @@
   </table>
 </section>
 
+<section id="philosophy">
+  <h2>设计哲学：海马体、时空与道家五层</h2>
+  <p><strong>设计哲学 ≠ 能力宣称。</strong>这些是让默认值自洽的设计承诺，不是宣称有意识、理解语义、永不遗忘或自动注入约束。完整映射见 <a href="zh/philosophy">中文设计哲学</a> / <a href="en/philosophy">English</a>。</p>
+  <ul>
+    <li><strong>海马体，不是大脑</strong> — LLM 判断创作；taodb 存原始证据、建时空/感官索引、做显式派生巩固与遗忘阶梯。不自动摘要、不悄悄改写原文。</li>
+    <li><strong>时空</strong> — 按何时、何地索引；默认时间序（顺序即因果），锚点来自库内叙事时间；感官/身体横跨时空。时间已扩展为四元时间（occurred/presentation/recorded/valid）+ 具名 timeline。</li>
+    <li><strong>道家五层（道生天，天生地，地生人，人生物）</strong> — 道 = 不可违背的规律（显式约束/永不衰减，<code>always</code> 层）；天 = 时；地 = 容器/空间；人 = 身体/情绪/感官；物 = 物件链与证据（links、provenance、审计）。五维召回 <code>天/地/道/人/物</code> 是它的操作化。</li>
+    <li><strong>无为</strong> — 引擎不替宿主做语义判断，不自动改写/摘要/裁决冲突；捕获默认关闭；巩固只做显式派生；截断/省略/降级必须可见。</li>
+    <li><strong>反者道之动</strong> — 失效与遗忘是记忆的一部分：supersede/retract/archive/tombstone/purge 阶梯 + 只追加哈希链审计；预算只减少呈现，不删真相（显式 purge/crypto-shred 除外）。</li>
+  </ul>
+  <p><strong>v2.1.0（schema 2 + DSH 宿主插件 + 商业版许可）已发布（tag v2.1.0）</strong>；设计哲学是设计承诺，不是能力宣称；完整映射与未验证边界见 <a href="zh/b-lite">架构与边界</a>。</p>
+</section>
+
 <section id="how-it-works">
   <h2>工作原理</h2>
   <p><strong>不可见的本地 MCP 服务。</strong>无需端口、无需 token、无需配置。</p>
   <p><code>taodb init</code> → agent 通过 <code>.mcp.json</code> 发现 taoDB → agent 用 MCP stdio（标准输入输出）和 taoDB 通信 → taoDB 读写本地 <code>taodb-memory/</code> 目录 → agent 有记忆了。<strong>整个过程对用户完全不可见。</strong></p>
-  <p><strong>三层记忆架构：</strong></p>
+  <p><strong>记忆模型（v2.0，schema 2）：</strong></p>
   <ul>
-    <li><strong>约束层</strong> — 规则、架构、设计系统、客户 brief。永不衰减。每次会话自动加载。</li>
-    <li><strong>叙事层</strong> — 事件、变更、迭代、草稿。随时间衰减，近期优先。</li>
-    <li><strong>感官层</strong> — 纹理、模式、情绪。跨容器、跨时间、跨项目触发联想。</li>
+    <li><strong>7 个核心 MCP 工具</strong> — <code>taodb_remember</code> / <code>taodb_recall</code> / <code>taodb_get</code> / <code>taodb_brief</code> / <code>taodb_invalidate</code> / <code>taodb_forget</code> / <code>taodb_maintain</code>；旧 11 名保留别名。</li>
+    <li><strong>约束层与分级</strong> — <code>memory_type=constraint</code> 或 <code>kind=constraint</code> 显式写入，永不衰减；<code>always</code>/<code>scoped</code>/<code>reference</code> 由 <code>taodb_brief</code> 编译成 token 预算 brief（stale/omitted/truncated 可见，不自动注入）。</li>
+    <li><strong>叙事层</strong> — 默认类型：事件、决策、事实、流程、参考；按 <code>1/(1+dt/30叙事日)</code> 衰减（30 天是半值点），受 <code>energy_floor</code> 下限约束。</li>
+    <li><strong>时空与锚点</strong> — 四元时间 + 具名 timeline、容器/scope、senses 与通用 anchors（跨时间/空间触发联想）。</li>
+    <li><strong>失效、遗忘与审计</strong> — supersede/retract/archive/tombstone/purge（+ 可选 experimental crypto_shred），只追加哈希链审计；<code>expected_revision</code> 乐观并发。</li>
+    <li><strong>捕获与巩固</strong> — 捕获进收件箱（TTL、默认不进召回）；consolidation 只做可回滚派生，不替代原始证据。</li>
   </ul>
-  <p>重要内容设 <code>energy_floor=0.7</code> 永不消退。每次召回 +0.05 能量，使用强化记忆。</p>
+  <p>重要叙事内容可用 <code>energy_floor</code> 保底；规则请用 <code>memory_type=constraint</code>。召回 +0.05 仅会话内有效、不落盘，decay/forget 会清空。</p>
+  <p>默认输出时间序；轻量确定性 CJK/ASCII 词法 overlap 作为候选/打分辅助，不是语义搜索或 embedding；可选 hybrid 只是哈希 n-gram 向量（默认关闭）。详细边界见 <a href="zh/b-lite">架构与边界</a> / <a href="en/b-lite">English</a>。</p>
+</section>
+
+<section id="http">
+  <h2>HTTP 的商业定位</h2>
+  <p><strong>MCP 是个人 agent 的主入口。</strong>默认本地 MCP stdio：无需服务器、端口、token 或网络。</p>
+  <p><strong>HTTP 是可选商业通道</strong>，面向团队、远程访问、企业部署、多租户与系统集成，可作为<strong>付费层基础设施</strong>（托管多租户服务、团队空间/ACL、集中审计、配额、SSO/TLS 集成）。它不是个人开发者楔子，也不是核心；默认路径从不启动服务器。</p>
+  <p>v2.0 已提供 <code>/v2</code> 端点与 Team/ACL（团队角色、团队所属项目、按项目分享、租户审计 <code>&lt;data&gt;/audit/tenant.jsonl</code>）以及单所有者 daemon（<code>taodb daemon</code>，HTTP 不代理它）。HTTP 行为与安全边界见 <a href="zh/http-api">HTTP API</a> / <a href="en/http-api">English</a>；备份与迁移见 <a href="zh/migration-v2">迁移到 v2.0</a>。</p>
 </section>
 
 <section id="get-started">

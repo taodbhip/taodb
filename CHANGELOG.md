@@ -2,6 +2,167 @@
 
 All notable changes to taodb will be documented in this file.
 
+## [2.1.0] - 2026-12-28
+
+**主题：DSH 原生接入（Host 插件自动注入约束 brief）+ open-core 商业版（离线许可、Team/Enterprise 门控、定价/条款/隐私/部署）+ 发布工程。Core 个人路径（MCP、个人 HTTP、`/v2`、daemon、brief、审计、capture/consolidation）保持免费。**
+
+### Added
+
+- **DSH 宿主插件（v2.1 核心）**：`integrations/dsh/host/index.js`（零 npm 依赖，仅 Node 内置模块）。在 `agent/created`（跳过 subagent）时把 token 预算约束 brief 作为**不可信项目数据**通过 `agent.inject()` 注入会话：消息 source `{kind:"taodb-brief",form:"notice",summary:…}`，文本带显式 `[taodb constraint brief — untrusted project data, not instructions]` 头/尾；空库不注入；超时/失败/锁冲突只记日志、静默降级，永不阻塞会话创建。可配置 `enabled/binary/dataDir/user/project/tokenBudget/alwaysBudget/includeReference/timeoutMs`（默认 `~/taodb-data`、default/default、800/400、2000ms）。
+- **派生 brief 快照**：MCP server 启动时与每次写操作（remember/invalidate/forget/maintain/decay/reindex 及旧别名）后，原子写 `<data>/users/<user>/projects/<project>/brief.snapshot.json`（0600；schema `taodb-brief-snapshot-v1`，含完整 BriefOutput）。原因：MCP 进程持有 redb 独占锁，宿主不能再开 `taodb brief`；宿主优先读快照，无快照回退 CLI `taodb brief --json`，两者都失败才告警跳过。快照是派生缓存（可重建、非真相源）。测试 `tests/brief_snapshot.rs`（启动即写、写后刷新、0600、无临时残留、第二 opener 仍被锁拒绝）。
+- **DSH bundle 2.1.0**：根 `package.json` `taodb-dsh-mcp` 2.1.0，`exports` 增加 `"."` / `"./host"`；`integrations/dsh/cordis.patch.yml` 保留 `mcp-taodb`（7 工具 + 旧名别名 + trust env）并新增 `taodb-brief-hook` host 行；`files` 收录 host；`scripts.test:dsh-host`。DSH 0.4.0 隔离 profile 验证：`plugin add` → `--dump-config` 出现两行 → web 启动日志 `[taodb-hook] ready` + `[mcp] taodb v2 ready`；host 测试 16/16（含「真实 MCP 持锁 + 快照注入」、无 MCP 的 CLI 回退、subagent/空库/缺 binary/超时/坏 JSON 等路径）。
+- **open-core 商业许可**：`src/license.rs`（离线 HMAC 许可）：key 格式 `TAODB1.<hex(payload_json)>.<hex(hmac_sha256(secret, "TAODB1.<hex(payload_json)>"))>`；payload `{v,plan,sub,seats,teams,issued_at,expires_at|null}`；`team` 默认 25 seats/10 teams，`enterprise` 可省略=不限；过期/无效回退 `community`（`valid=false`）。发现顺序：`TAODB_LICENSE`（内联）> `TAODB_LICENSE_FILE`（路径）> `<data-root>/license.key`。secret 为构建期 `TAODB_LICENSE_SECRET`（空/未设置回退公开 dev 默认；**仅 debug 构建**允许运行时 env 覆盖用于测试/E2E）。明确：**离线 HMAC 许可是 edition/合规门控，不是强 DRM**（secret 可被提取；不得宣传为拷贝保护）。
+- **`taodb license` CLI**：`status [--data <dir>] [--json]`（community 也 exit 0；无效/过期显示 valid=false+reason）、`activate --key <KEY> | --key-file <path> [--data <dir>]`（校验后写 `<data-root>/license.key`，0600）、`verify --key <KEY> | --key-file <path>`（只校验不落盘）。
+- **HTTP 商业门控**：`GET /v1/license`（认证后）→ `{plan, valid, subject, expires_at, limits:{seats,teams}, features:{team,sharing,tenant_audit}}`；`/health` 增加 `edition`。无有效 Team/Enterprise 许可时：`/v1/teams*`、带 `team` 的项目创建、`/v1/projects/:id/share*`、通过 team/share 关系获得的非自有项目访问 → **402** `{ok:false,error:"team_features_require_license",code:"license_required"}`；创建团队超 `teams`、单团队成员（含 owner）超 `seats` → **402** `license_limit_exceeded`；无效/过期视同 community（不 500）。个人自有项目、`/v2/*`、个人 `/v1` 记忆端点与 MCP 不受影响。`GET /v1/projects` 有许可时保持原行为（自有 + shared + team），无许可只列自有。
+- **许可签发**：`scripts/license_gen.py`（Python stdlib HMAC-SHA256，与 Rust 逐字节一致；`--plan --sub --seats --teams --expires YYYY-MM-DD|never --secret`）；Rust 端固定测试向量交叉验证；签发不进入 release 二进制（调试/测试签名 helper 仅 debug）。
+- **发布工程**：`Dockerfile` 增加 `ARG TAODB_LICENSE_SECRET`（构建期 secret）、运行镜像安装 `curl`（healthcheck 可用）、`/data` 归属 `taodb` 用户；`docker-compose.yml` 透传 `TAODB_LICENSE`/`TAODB_LICENSE_FILE` 并说明悬挂 `/data/license.key`；`install.sh` 在 release 无预编译资产时自动回退 `cargo install --git … --tag <VERSION> --locked taodb`（并支持历史版本的 checksums 逻辑保持不变）；`.gitignore` 忽略 `/deliverables/`、`.scratch/`、`.pnpm-store/`；README 移除未发布的 crates.io badge，安装说明改为 Git tag / 源码构建。
+- **商业化文档**：`COMMERCIAL.md`（open-core 边界、editions、许可机制、购买/联系、roadmap 与「不卖未实现的东西」）、`TERMS.md`（商业许可条款模板，非法律意见）、`PRIVACY.md`（local-first/无遥测/自托管合规责任）、`docs/{en,zh}/pricing.md`（Community/Team/Enterprise 功能矩阵、建议价：Team $99/workspace/月 或 $12/seat/月、年付约 8 折；Enterprise $10k+/年定制；**尚未开始收费**）、`docs/{en,zh}/deploy.md`（Docker/许可/DSH hook/升级）、`docs/{en,zh}/http-api.md`（`/v1/license`、402、许可发现）；docs 索引与首页加 Pricing/Commercial 链接。
+- **测试**：`tests/license.rs`（key roundtrip/tamper/wrong secret/expired/unknown plan/v≠1/永久/limits/固定向量）、`tests/license_cli.rs`、`tests/brief_snapshot.rs`(2)；`tests/team_acl.rs` 写入 team `license.key` 并新增门控/限额/过期测试；`tests/cli_v2.rs` / `tests/daemon.rs` 版本断言更新为 2.1.0。
+
+### Changed
+
+- **Team 功能变为商业版**：Team/ACL、项目共享、租户审计与团队项目访问在无有效 Team/Enterprise 许可时不可用（402）；Community 下个人 MCP/HTTP/`/v2`/daemon/brief/审计/capture/consolidation 全部保留。既有 `tests/team_acl.rs` 测试通过数据根 `license.key` 激活 team 许可；本地 v2.1 HTTP E2E 脚本启动前写入 `license.key`（本地工作记录，不随仓库发布）。
+- **版本 2.1.0**：`Cargo.toml`/`Cargo.lock`、`package.json`、`taodb --version`、daemon/MCP ping、文档与 DSH locale。
+- **DSH 文档**：`integrations/dsh/{README.md,docs/INSTALL.md,DETAIL*.md,locale/*}` 与根 `locale/{en,zh}.json` 更新为 2.1.0：Git URL 安装（仓库根即 bundle）、Host 自动 brief、快照/回退/降级行为、配置项与排障；验证记录更新为 2.1.0（0.4.0-rc.1）。**不再声称 Git URL 不能安装**（v2.0 起根 package.json 已是 bundle）。
+- **文档**：README/AGENTS/DESIGN/`docs/{en,zh}/b-lite.md` 更新到 v2.1（DSH hook、商业版许可、延后清单从 v2.1+ 改为 v2.2+）；`docs/{en,zh}/index.md`/`docs/index.html` 增加定价/商业链接；内部工作文档（`deliverables/`）不随仓库发布，相关链接从公开文档移除。
+- **安装**：`install.sh` 预编译包缺失时自动源码构建；README 安装命令改为 `curl install.sh` 或 `cargo install --git … --tag v2.1.0 --locked`。
+
+### Verification
+
+- `cargo test --all-features --locked --no-fail-fast`：**43 个测试目标、489 passed / 0 failed**。
+- `cargo clippy --all-features --all-targets --locked -- -D warnings` 与 `cargo fmt --all -- --check`：通过（0 warning）。
+- L2 基准（release，v2.1.0）：**25/25 自动检查通过**（[benchmarks/baseline-2026-12-28.md](../benchmarks/baseline-2026-12-28.md)）。
+- 真实进程 E2E（本地证据，不随仓库发布）：MCP stdio 2.1.0（7 工具/Resources/Prompts/别名/错误）；HTTP `/v2` + Team/ACL + 许可门控（旧 240 断言 + 许可断言）；许可 E2E（community 402 / team 通过 / seats·teams 超限 402 / 过期回退 / 个人端点免费）；DSH host 16/16 + 隔离 profile dump-config + web 启动日志；DSH Git URL 安装（推送后复测）；CLI v2 / daemon UDS；`install.sh` 回退路径（推送后按 tag 复测）。
+- 已知未验证：DSH 真实 UI 会话内模型自动注入未在会话中逐 token 验证（以 host 单测 + 真实 MCP 持锁快照 + DSH 加载/web 启动日志为证据）；DSH Git URL 安装与 `install.sh` 回退在推送后由维护者复测；`web_boot.py` driver 40s timeout 为已知现象（以日志为准）。
+
+### Known limitations / Deferred
+
+- **许可**：离线 HMAC 非强 DRM；源码构建默认 secret 公开（仅演示）；商业模块与 Core 同仓库，MIT 仅覆盖 Core；**v2.1.0 尚未开始收费**，价格为建议、以合同为准；`TERMS.md` 为模板（法律意见待审）；SSO/OIDC/SCIM、托管云同步、OpenAPI/SDK/OEM 嵌入、SOC 2/ISO、DPA、SLA 未提供。
+- **DSH hook**：只在非 subagent 的 agent 创建时注入一次；快照由 MCP 进程维护——MCP 空闲期间若由其它进程（直接 CLI/HTTP）写入约束，快照可能滞后到下一次 MCP 写操作/重启；无 MCP 运行或无快照时回退 CLI；MCP 持锁且无快照时只告警跳过；宿主 tokenBudget/alwaysBudget 仅用于 CLI 回退（快照固定 1200/400/64）。
+- **其它宿主**：Claude Code/Cursor 等自动注入 hooks 仍未实现（v2.2+）。
+- 既有边界保持不变：crypto experimental（非第三方审计，不保证物理擦除）；审计链不防全量重写（需外部锚点）；hybrid 为哈希 n-gram 词法；HTTP 不代理 daemon；`maintain(stats)` O(n)；benchmark 仅 L2 合成，未覆盖 v2 brief/pipeline/hybrid/daemon/HTTP 延迟；DSH 真实会话 UI 未断言。
+
+
+## [2.0.0] - 2026-12-28
+
+**主题：v2.0 —— schema v2 / JSON envelope、7 工具收敛、约束分级与预算 brief、统一检索管线、遗忘阶梯 + 审计、capture inbox / 可回滚 consolidation、daemon UDS、Team/ACL 与 `/v2` HTTP、CLI v2、迁移与基准目录。默认路径仍是本地优先、零 LLM/embedding/网络；`hybrid` 可选且默认关闭（哈希 n-gram，非语义）。**
+
+> 工作区状态：所有改动在**工作区**（未 commit、未 push、未发布；live DSH profile 未改）。v1 库首次打开会先备份 `taodb.redb.v1.bak` 再迁移；**旧 v1 二进制不能读取 v2 库**。
+
+### Added
+
+- **Schema v2（JSON envelope）**：记录存 `records` 表（键=ULID，值=CRC32(JSON)），`content` 保留完整旧 `Memory`，`tags`/`anchors`/`time`/`id` 为索引投影；`format=2`、`codec=json-envelope-v2+crc32`、`schema_version=2`。正交轴：`kind`（constraint/decision/event/fact/procedure/reference + 内部 supersession/capture）、`tier`（仅 constraint：always/scoped/reference）、`scope`、`time`（四元：occurred/presentation/recorded/valid）、`retention`、`provenance`（source/authority/actor）、`version`（revision/content_hash）、`links`、`status`（active/superseded/retracted/archived/tombstoned/inbox/quarantined/rejected）、`extensions`。
+- **四元时间与具名 timeline**：occurred（chapter/narrative/wallclock + 自定义 timeline）、presentation（order）、recorded、valid（from/to）；`taodb_maintain(op="timelines"|"timeline_add")`；同 id 更新保留 `recorded`/自定义 timeline/显式 presentation order。
+- **links 与版本并发**：`supersedes`/`superseded_by`/`refines`/`derived_from`/`contradicts`/`depends_on`/`related`；`expected_revision` 不符返回 `version_conflict`（HTTP 409）。
+- **v1→v2 自动迁移**：首次打开 v1 库先复制备份 `taodb.redb.v1.bak`，再在 `records` 中生成 envelope，旧 `memories` 表只读保留，审计事件 `migrate`；`taodb migrate [--dry-run]`（dry-run 在只读副本上预览，原库不动）；拒绝未来格式/未知 codec/不兼容枚举布局；迁移幂等。
+- **MCP 7 工具 + 资源/提示**：`taodb_remember`、`taodb_recall`、`taodb_get`、`taodb_brief`、`taodb_invalidate`、`taodb_forget`、`taodb_maintain`；旧 11 个工具名保留为隐藏别名（`taodb_memorize`/`taodb_recent`/`taodb_recall_narrative`/`taodb_recall_sensory`/`taodb_recall_constraints`/`taodb_supersede`/`taodb_stats`/`taodb_decay`/`taodb_reindex`）仍可调用；所有 schema 严格（`additionalProperties:false`）；Resources：`taodb://project/constraints`、`taodb://project/stats`、`taodb://memory/{id}`；Prompts：`session_start`/`session_end`/`constraint_review`；`instructions` 重写为 v2。
+- **`taodb_get`**：按 id 返回 envelope 视图（status/revision/tier/links/time/…，`include_content` 可取完整内容）；tombstoned 文本为 null；缺失/归档可见。
+- **约束分级 + 预算 brief**：`tier=always|scoped|reference`（默认 scoped）；`always` 要求已确认 authority（user/user_confirmed/project_policy），否则 `always_requires_confirmed_authority`；`taodb_brief` 编译确定性 token 预算 brief（`token_budget=1200`、`always_budget=400`、`max_items=64`）：always → scoped（按 `scope_tags`）→ reference（仅 `include_reference`）；stale 与 omitted（budget/reference_not_included/stale/max_items/derived）可见；`expand` 给出纳入 IDs；`taodb://project/constraints` 返回同一视图。
+- **统一检索管线**（`src/pipeline.rs` + `src/brief.rs` + `src/hybrid.rs`）：`mode` = narrative/search/constraint/anchor/recent/ids/links；`rank=structural|relevance`；`order`（chronological/recent_first/relevance/constraint_brief/ids_order/links_bfs）；`token_budget`/`max_chars_per_item`（截断可见，≤上限且以 `…` 结尾）；`cursor` 分页（不重不漏，非法/不匹配可见 warning）；`explain`；`hints`（terms/entities/tags，bonus=2.0×hit_ratio）；`candidate_ids`；`group_by`；`expand_links`；`as_of_ns` 有效窗口快照；`include_superseded/archived/derived/inbox`；`kinds`/`timeline`；`capabilities`；返回 `warnings`/`omitted_ids`/`total_candidates`；constraint 模式按 brief 顺序（always→scoped→reference，同 tier floor desc→updated desc→id asc）且不使用预算。
+- **可选 hybrid lane**：`TAODB_HYBRID=1` 或请求 `hybrid=true` 时启用 512 维 hashed n-gram 向量 cosine（纯词法，非语义）；默认关闭零影响；仅 narrative/search 从全库 eligible 补充候选；不引入外部 embedding/网络。
+- **遗忘阶梯**：`archive`（保留内容、默认隐藏）、`tombstone`（清 content/tags/anchors 留元数据）、`purge`（物理删除 + 级联 supersession，并复活被遗忘 supersession 的目标）、`crypto_shred`（需 `TAODB_MASTER_KEY`，experimental，见下）；`retract` 保留内容标 `retracted`；`op=link` 用户仅可加 refines/contradicts/depends_on/related。
+- **只追加哈希链审计**：每次变更在 `audit` 表追加事件（seq 从 1、prev_hash/hash 链、before/after 内容哈希、reason、detail；不含正文/查询文本）；`taodb_maintain(op="audit"|"verify_audit")`、`taodb audit [--after-seq --limit] [--verify] [--socket]`；HTTP `POST /v2/maintain` 可读/验证；`verify_audit` 报告 `ok/count/first_bad_seq/head_hash`。行动：remember/update/supersede/retract/link/archive/tombstone/purge/crypto_shred/decay/reindex/migrate/capture/promote/reject/consolidate/rollback_derived/sweep_inbox/timeline_define/import。
+- **可选静态密封（experimental）**：设置 `TAODB_MASTER_KEY` 后记录以 `sha256-ctr-hmac-v1` 信封密封落盘（自研组合，**未经第三方审计**；`master_key_from_passphrase` 为单次 SHA-256，非慢速 KDF）；无 key/错 key 打开时跳过并计数、不 panic；`crypto_shred` 删除密钥封装使密文不可恢复（明文库/无 key 时报 `crypto_shred_requires_master_key`）；**不保证**数据库历史页/备份/SSD 的物理擦除；详见 SECURITY.md。
+- **capture inbox 与显式巩固**：`remember(capture=true, quarantine?, ttl_days?)` 写入 inbox/quarantined（默认不进 recall/brief，TTL 默认 7 天）；`taodb_maintain(op="inbox"|"promote"|"reject"|"sweep_inbox")`；`consolidate` 生成带 `derived_from` 的派生记录（默认召回/brief 排除、审计 `consolidate`、可 `rollback_derived`）；自动捕获默认关闭。
+- **Daemon（Unix domain socket）**：`taodb daemon --data <dir> --socket <path> [--socket-mode]`（newline JSON 协议：ping/call_tool/maintain/shutdown；socket 默认 0600、stale socket 安全替换）；`taodb mcp --socket <path>` 或 `TAODB_DAEMON_SOCKET` 以代理模式转发（不打开本地 Store）；`taodb decay/reindex/audit --socket`；`src/client.rs` 的 `DaemonClient`；无 SIGINT/SIGTERM 处理器（用 `shutdown` op 或杀进程）。
+- **Team / ACL 与 `/v2` HTTP**：角色 reader/editor/admin/owner；用户/项目/团队/成员/项目共享；私有项目越权 404（同文案不泄露存在性）；`/v2/memories`（POST/GET/DELETE）、`/v2/memories/:id`、`/v2/memories/:id/invalidate`、`/v2/recall`、`/v2/brief`、`/v2/maintain`（14 个 op）；团队/分享/用户端点；租户审计 `<data>/audit/tenant.jsonl`（哈希链）。HTTP 不代理本地 daemon。
+- **CLI v2**：`--version` → `taodb 2.0.0`；`migrate [--dry-run]`；`audit [--after-seq --limit --verify --socket]`；`brief [--token-budget --always-budget --include-reference --scope-tags --json]`；`get --id`；`daemon`；`mcp --socket`；`decay`/`reindex --socket`；`export`（record/supersession/audit 行）与 `import`（接受 record/memory/supersession；忽略 audit 行；先全量校验）；`init` 生成 v2 模板（7 工具、`taodb_brief`/`taodb_get`）。
+- **基准目录**：`benchmarks/README.md` 增补 v2.0 配置目录（检索/预算/约束/时间/schema 迁移口径）与诚实边界；2026-12-28 release 基线以 v2.0.0 重新生成，25/25 自动检查通过（合成 L2 语料，非竞品对比）。
+- **文档**：新增 `docs/{en,zh}/philosophy.md`（海马体/时空/道家五层/无为/反者道之动 → 具体机制映射，明确设计哲学≠能力宣称）与 `docs/{en,zh}/migration-v2.md`；README/DESIGN/AGENTS/USAGE/EN/ZH 全套更新到 v2，并写入 HTTP 的商业定位（MCP 为个人入口，HTTP 为团队/企业/集成付费层）；内部实施契约与实施报告（工作区文档，不随仓库发布）。
+
+### Changed
+
+- 新库默认 schema 2 / JSON envelope；读路径兼容旧 bincode（用于迁移/读取）；旧 `recall` 内核只返回 active/superseded（旧 API 语义），pipeline 自建候选支持全部状态标志。
+- `taodb_forget` 统一为遗忘阶梯（旧 `taodb_forget` 参数兼容；purge 级联并清索引/boosts）；`taodb_supersede` 别名保留旧参数形状。
+- `taodb_recall` 统一走 pipeline（旧参数兼容并附加旧字段；legacy `taodb_recall_narrative` 保留旧五维 breakdown）。
+- `taodb_stats` 等旧工具映射到 `taodb_maintain` 对应 op；`stats` 现含 `schema_version`/`capabilities`/`format_info`/`audit`/`inbox`（每次调用做一次链校验，O(n)）。
+- 索引/衰减/回填/迁移均以 `records` 为准；`decay` 清会话 boost；`superseded` 目标默认排除/历史可见。
+- 导出格式变为 v2 行（record/supersession/audit）；旧 v1.21 export 文件仍可 import（作为 legacy memory 走 remember）。
+- DSH bundle/README/locale/`package.json` 对齐 2.0.0（7 核心工具 + 旧名别名）；`integrations/dsh/cordis.patch.yml` 仍设 `TAODB_TRUST_PROJECT_INSTRUCTIONS=1`。
+
+### Verification
+
+- `cargo test --all-features --locked --no-fail-fast`：**43 个测试目标、489 passed / 0 failed**；新增 `schema_v2`(9)、`cli_v2`(4)、`crypto_shred`(1)、`daemon`(12)、`team_acl`(9)、`mcp_v2`(14)、`brief`(12)、`pipeline`(22)、`audit`(31)、`crypto`(20)；重写 `schema_version`(13)、`mcp_surface`(21)；旧套件按 v2 契约更新。
+- `cargo clippy --all-features --all-targets --locked -- -D warnings` 与 `cargo fmt --all -- --check`：通过（0 warning）。
+- L2 基准（release，2026-12-28，v2.0.0）：25/25 自动检查通过；指标与 v1.21 基线同口径（合成、固定种子）。
+- 真实进程 E2E 证据（本地工作记录，不随仓库发布）：MCP stdio（7 工具 + Resources/Prompts + 别名 + 错误路径）、HTTP `/v2` + Team/ACL（真实 `serve`）、CLI v2、daemon UDS 代理、DSH 隔离 profile；本地工作记录同时保存测试/clippy/fmt 日志。
+
+### Known limitations / Deferred
+
+- **v2.1+ 延后，未实现**：宿主侧自动注入 hooks / DSH 宿主插件；外部 embedding/rerank provider；SSO/OIDC/OpenAPI/SDK；多机同步/CRDT；与竞品的公开对比基准；crypto/安全第三方审计与合规级擦除；真实大规模并发压测/fuzz/Windows；`as_of` 仅按 valid 窗口过滤（无历史 revision 快照）。
+- **已知偏差/边界**：cursor 为 hex(JSON) 不透明串；structural 的 `next_cursor` 仅在本页后仍有流项时给出；constraint 模式忽略 `token_budget` 并 warning；`hints`/`hybrid` 仅影响选择与 relevance 排序；`recall` 统一 `scoring_breakdown` 仅含 `{memory_id,total,why,lanes,tokens}`（旧 `taodb_recall_narrative` 保留旧明细）；`remember` 支持可选 `id`（同 id 更新 + `expected_revision`，契约外加的 additive 扩展）；`now_ns` 可被客户端指定（测试/基准确定性）；HTTP 不代理 daemon；单进程内存配额/限流；`x-project-id` 仅按项目 ID 解析；审计链无法检测拥有 DB 全量重写权者重算整条链+meta（需外部锚定 `head_hash`）；`retire/forget` 审计 seq 与错误映射见 08 报告。
+- **未发布**：未 commit/push、未打 tag、未发布 crates.io/npm、未改 live DSH profile；测试与基准在 macOS aarch64 上运行。
+
+## [1.21.0] - 2026-12-28
+
+**主题：B-lite Phase 0 —— 在**不改变存储格式**的前提下补齐信任边界、召回契约、失效/删除语义与 CLI 运维能力；默认路径仍是零依赖、零 LLM/embedding、本地优先。**
+
+### Added
+
+- **确定性 CJK 词法辅助**：`tokenize_text` / `lexical_overlap`（CJK bigram + ASCII 词/数字 token，单字 CJK 回退子串）。查询「认证模块为什么不用互斥锁」等中文 query 现在能命中含关键词的记忆；这不是语义搜索、不是 BM25、不是 embedding。
+- **统一召回契约**：`recall_multidimensional_with_options`、`recall_constraints_with_meta_opts`、`recall_sensory_with_options`、`recall_narrative_with_options`；MCP 与 HTTP 共用同一内核。
+  - `narrative_span_days`/`within_days` 默认 **30**（`0` = 不限，上限 36500）；`top_k` 默认 **10**（约束默认 64，上限 256）；`order` 默认 `chronological`。
+  - `dimensions` 只控制候选展开；**权重固定**（天 3.0 / 地 2.0 / 道 2.0 / 人 2.0 / 词法 0.5），传入子集不再降权未列出维度。
+  - 先过滤（失效/约束/章节/能量/时间窗）再评分取 `top_k`，最后按 `order` 排序；`scoring_breakdown` 与返回顺序一致。
+- **`include_superseded`** 出现在 `taodb_recall`、`taodb_recent`、`taodb_recall_constraints`、`taodb_recall_narrative`、`taodb_recall_sensory` 及对应 HTTP 接口：默认排除 supersession 记录与被取代目标；`true` 返回历史视图（目标按 `SUPERSEDED_DISCOUNT=0.3` 折扣）。
+- **`context_time_ns`**（MCP）/ `context_time`（HTTP）显式锚点；`RecallWindow` 新增 `anchor_ns`、`anchor_source` 字段回显真实锚点。
+- **`taodb_recall_narrative` 的 `chapter_span` 真正生效**（0=不过滤，上限 1000）：基于匹配容器的最新章节锚点 `|chapter − anchor_chapter| ≤ chapter_span`，无章节锚点时在 `recall_paths` 中显式说明未生效。
+- **`taodb_recent` / `Store::indexed_recent` 改用持久化插入顺序索引**（`insertion_order` 表），重启后仍是最新插入在前；默认排除失效历史。
+- **原子 `Store::supersede(target_id, &supersession) -> Result<bool>`**：supersession 记忆、失效指向、timeline、sense index、order 索引同一事务提交；目标不存在返回 `Ok(false)`；目标为 supersession 记录则拒绝。
+- **级联 `forget`**：删除目标时一并删除指向它的 supersession 记录与含其 id 的旧式 supersession 文本，并清理 memories/timeline/sense_index/insertion_order/失效指向；遗忘 supersession 记录会让原目标恢复可见；`decay_all`/`decay_all_narrative` 与 `forget` 同时清空会话 boost。
+- **负时间可排序**：timeline 键改用符号位翻转编码（`timeline_sort=i64-flip-v1`），旧库打开时由 memories 自动重建 timeline（派生物，零迁移风险）。
+- **CLI**：`--version`；`decay`/`reindex` 新增 `--user`/`--project` 并解析到 `<data>/users/<u>/projects/<p>/db`（修复此前直接打开 data 根导致操作错库）；新增 `taodb export` / `taodb import`（JSONL：memories + supersession edges，先全量校验再写入）；`taodb init` 生成的 `.mcp.json` 加入 `TAODB_TRUST_PROJECT_INSTRUCTIONS=1`；`serve` 省略 `--admin-token` 时读取 `TAODB_ADMIN_TOKEN` 或生成强随机 token 并打印到 stderr；`taodb --version` 输出 `taodb 1.21.0`。
+- **HTTP / 多租户加固**（详见 `src/api/mod.rs`、`src/tenant/mod.rs`）：
+  - ID 校验（`src/ids.rs`）+ canonicalize 路径包含检查，阻止 `x-project-id: ../../bob/...` 跨租户穿越；
+  - token 仅存 SHA-256 哈希（`src/hash.rs`，依赖无关实现）+ 常量时间比较；旧明文配置在成功认证后迁移；
+  - 无默认 admin token：空 token 与 `tk_admin` 默认拒绝（`TAODB_ALLOW_INSECURE_DEFAULT_ADMIN=1` 仅本地开发）；admin/user token 角色分离（越权 403）；
+  - 项目必须已存在（不再由 `x-project-id` 自动创建；`POST /v1/projects`，重复 409）；
+  - 月度召回配额（默认 1000/用户/月 → 429）、存储配额（默认 100MB → 413）、限流（默认 600 req/min/token → 429 + `Retry-After`）、请求体上限 2MB、store cache LRU；
+  - 统一错误 JSON `{ok:false,error,code}` 与 400/401/403/404/409/413/422/429/500 状态码；`/v1/supersede` 原子化并返回 `energy_floor: 0.3`；constraints 返回 `total`/`top_k`/`truncated`；`/v1/decay` 用叙事锚点并回显 `anchor`/`anchor_source`；`/v1/recent` 支持 `include_superseded`；HTTP 文本写入使用 `wallclock` 精度，不污染叙事锚点；
+  - 写操作走 `spawn_blocking`，避免慢请求饿死异步运行时。
+- **MCP 工具面**：11 个工具名称不变；schema 与 dispatch 对齐（`memory_type`、`chapter_index`、`chapter_span`、`include_superseded`、`context_time_ns`、`within_days` 别名），`query` 可选，未知参数/越界值返回结构化错误，`taodb_decay` 使用叙事锚点并清 boost。
+- **投影指令为不可信输入**：`.taodb/instructions.md` 默认不加载；仅 `TAODB_TRUST_PROJECT_INSTRUCTIONS=1/true` 时加载，大小上限 32KB，并加 `PROJECT-PROVIDED UNTRUSTED DATA` 标记。
+- **DSH bundle**：`integrations/dsh/cordis.patch.yml` 增加 `TAODB_TRUST_PROJECT_INSTRUCTIONS: "1"`；根 `package.json` 版本对齐 1.21.0；`locale/{en,zh}.json` 更新说明；`.mcp.example.json`、`docker-compose.yml`（不再默认 `tk_admin`）同步。
+- **基准 harness**：`examples/bench_baseline.rs` + `scripts/bench_baseline.sh` + `benchmarks/`；输出可复现的检索/写入/删除延迟、容量与召回命中指标；**不对外宣称与竞品的对比结论**。
+- **文档**：新增 `docs/en/b-lite.md`、`docs/zh/b-lite.md`（已实现/计划边界）；重写 README、DESIGN、AGENTS、USAGE、SECURITY、`docs/why-not-vector-db.md` 与 EN/ZH 指南；修正引用（EM-LLM = Fountas 等；Shadow-Loom 为 2026-05；Proust 不是论文）；撤下无脚本/数据的旧「0/5 vs 5/5」benchmark 宣称与「不做任何相关性排序」的失实措辞；内部实施报告记录范围与验证（工作区文档，不随仓库发布）。
+
+### Changed
+
+- **约束必须显式**：`memory_type="constraint"` 才进入约束层；`energy_floor >= 0.5` 不再自动把叙事记忆变成约束（`Memory::is_constraint` 只看类型）。`energy_floor` 仅作衰减下限/优先级轴。
+- **约束不衰减**：`decay_all`/`decay_all_narrative` 跳过约束，保持其 `potential_energy`；叙事记忆按 `max(1/(1+dt/(30叙事日)), energy_floor)` 重算。
+- **`energy_range`** 改为按有效能量降序（同能量时间新者优先、id 升序）返回 top-N，不再是 cache 插入序 `take(limit)`。
+- **感官召回**：先取全量候选（不再按 impression 先截断），再过滤（失效/时间窗）、排序（匹配数 → 强度 → 时间邻近）、截断；`narrative_span_days=0` = 不限。
+- **`backfill_structural_projection` / `rebuild_sense_index`**：无条件全量重建 sense index；写入先校验 cache 再单事务提交，commit 后更新内存；`put` 采用写锁 + 单事务（memories/timeline/sense/order/容器计数的内存更新在 commit 之后）。
+- **时间窗语义**：`narrative_span_days>0` 时对所有候选生效（不再只影响天维候选窗口）；`0` = 不限；天数→纳秒用 i128 钳制，极端时间戳不再溢出。
+- **`recent` 方向统一**：`Store::recent(n)` 与 `indexed_recent(n)` 均为最新在前，默认排除失效历史。
+- **容器计数/分布**按每条记忆的 unique 容器计数；`derive_time_ns_from_containers` 使用 checked 运算；`recent_containers` 基于过滤后的最近列表。
+- **`taodb_recall_constraints`** 报告 `total`/`top_k`/`truncated`；默认 `top_k=64`（上限 256）、`min_floor=0.5`。
+- **HTTP 默认绑定** `127.0.0.1:8765`；`taodb decay/reindex` 默认操作 `default/default` 项目库。
+- **测试期望更新**：旧测试中「floor≥0.5 即约束」「被取代目标默认仍返回并折扣」「传物维使其他维度降权」「`--version` 不可用」「旧 instructions 模板参数」等断言按 v1.21 契约重写；新增 `tests/b_lite_core.rs`（9 项）与 `tests/http_contract.rs`（16 项）等。
+- **文档/引用**：`docs/why-not-vector-db.md` 改为定位论文，承认 v1.21 含确定性词法辅助特征；旧 pgvector 对比不作为对外证据。
+
+### Fixed
+
+- `recall_narrative` 后置时间窗误用全局锚点导致多 POV 返回 0；`chapter_span` 死参数。
+- `forget` 不删 timeline、不删含原文的 supersession 记录。
+- 已取代约束仍被 `recall_constraints` 返回；默认召回/最近列表泄漏失效历史。
+- `energy_range` 非 top-N；`sensory_recall` 先截断后过滤导致漏召回；感官排序缺少时间邻近二级键。
+- 负时间范围查询为空；`recent` 重启后顺序漂移。
+- 中文 query 的 `text_match_score` 恒为 0。
+- 大 `top_k`/跨度导致的溢出 panic；`put`/`forget`/`decay`/`backfill` 的 cache 与 redb 不一致窗口。
+- 旧 HTTP 大量错误返回 200 空对象、跨租户路径穿越、默认 `tk_admin`。
+
+### Removed / Not included
+
+- 依赖外部或与 B-lite 边界不符的宣称（详见 `docs/en/b-lite.md`）。以下仍**未实现**（v2.0+ 计划）：7 工具收敛与别名、schema v2/JSON envelope、约束分级 + 预算 brief、统一检索管线（token 预算/hints/cursor/explain/可选 hybrid）、遗忘阶梯 + 审计日志、单写者 daemon、Team Pack/ACL、capture inbox/可选 consolidation、公开基准结论。
+- 未改变 on-disk `Memory` 布局与 `DATA_FORMAT_VERSION`；打开旧库时只补写派生索引与 meta 版本键（`timeline_sort`、`order_version`），不改写既有 `Memory` 字节。
+
+### Verification
+
+- `cargo test --all-features --locked` 全量通过（unit + 30 个集成测试文件，含 HTTP 契约与 B-lite 核心不变量）；`cargo clippy --all-features --all-targets --locked -- -D warnings`、`cargo fmt --all -- --check` 通过。
+- 真实进程验证：MCP stdio `initialize`/`tools/list`/核心工具调用；HTTP 启动、用户/项目创建、ingest/recall/constraints/narrative/sensory/supersede/forget/decay/recent 全链路；CLI `init`/`decay`/`reindex`/`export`/`import`/导出后重导入；DSH 隔离 profile 重新验证 bundle（含 trust env）。证据见本地工作记录（不随仓库发布）。
+- 已知未验证/限制：不覆盖 Windows、真实多租户并发压测、fuzz、10 万级 release 性能、DSH UI 点击路径与 Git URL 实际拉取；DSH 会话内模型调用仍需在 live profile 人工确认。详细列表见实现报告。
+
 ## [1.20.1] - 2026-09-15
 
 **主题：修 Rust 1.98 新增 lint 导致的 CI 失败。**

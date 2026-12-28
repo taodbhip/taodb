@@ -2,6 +2,8 @@
 
 > Generated 2026-07-03 for the v1.0.0 public release.
 
+> **Historical document (v1.0.0).** Some defaults have changed since: v1.21 has **no default admin token** (`tk_admin` is rejected), constraints require explicit `memory_type="constraint"`, superseded history is hidden by default, and recall defaults are `narrative_span_days=30`/`top_k=10`. See [CHANGELOG.md](CHANGELOG.md) and [docs/en/b-lite.md](docs/en/b-lite.md).
+
 ## TL;DR
 
 taodb is **ready to push**. All blockers cleared, multi-modal Creator IDE tested end-to-end against an isolated test directory, and CI gates (fmt, clippy, test, build) are green.

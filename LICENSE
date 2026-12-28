@@ -19,3 +19,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+---
+
+Note on the Commercial Edition
+
+The Commercial Edition modules listed in COMMERCIAL.md (src/team.rs, src/license.rs, and the
+team / share / license code paths in src/api/mod.rs and src/tenant/mod.rs) are licensed under
+separate commercial terms (see TERMS.md), not under the MIT license above. Everything else in
+this repository is MIT-licensed. The taodb name and logo are project identifiers; do not use
+them to imply endorsement of a modified distribution.
