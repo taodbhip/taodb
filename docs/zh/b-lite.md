@@ -133,7 +133,7 @@ MCP stdio 是个人 agent 的主入口；HTTP 是面向团队、远程/企业部
 - 捕获收件箱（`capture`、`quarantine`、TTL、`inbox`/`promote`/`reject`/`sweep_inbox`）与派生巩固（`consolidate`/`rollback_derived`、`derived_from` 链接）。
 - Daemon + UDS 客户端（单 store 所有者；`mcp --socket`；经 daemon 做维护）。
 - Team/ACL + `/v2` HTTP 端点 + 租户审计 JSONL；HTTP `/v1` 兼容。
-- CLI v2（`migrate`、`audit`、`brief`、`get`、`daemon`、`mcp --socket`、`export`/`import` v2）；版本 2.0.0。
+- CLI v2（`migrate`、`audit`、`brief`、`get`、`daemon`、`mcp --socket`、`export`/`import` v2）；版本 2.1.0。
 - `benchmarks/` 下的可复现组件基线 harness（见下）；v2 文档与哲学页面。
 - **DSH 原生接入（v2.1）**：仓库根是 DSH bundle（`taodb-dsh-mcp` 2.1.0）：MCP stdio（7 工具 + 旧名别名）+ **Host 插件**（`integrations/dsh/host/index.js`）。在 `agent/created`（非 subagent）时把 token 预算约束 brief 作为不可信数据通过 `agent.inject()` 注入。它读取 MCP server 启动时及写操作后维护的派生快照 `brief.snapshot.json`（MCP 持有 redb 独占锁，第二个 opener 会失败），无快照时回退 `taodb brief --json` CLI，超时/失败仅记日志并静默降级。快照是派生缓存，不是真相源。
 - **商业版与许可（v2.1）**：Community（免费；Core MIT）/ Team / Enterprise。离线 HMAC 许可（`TAODB1.<hex payload>.<hex mac>`）、`taodb license status|activate|verify`、`GET /v1/license`；Team 功能（团队、共享、ACL、租户审计、团队项目访问）门控为 402 `team_features_require_license` / `license_limit_exceeded`；seats/teams 限额来自许可。HMAC 密钥为构建期值（`TAODB_LICENSE_SECRET`；空/未设置时源码构建回退演示用 dev secret）。这是 edition/合规门控，**不是强 DRM**。见 [COMMERCIAL.md](../../COMMERCIAL.md)、[定价](pricing.md)、[条款](../../TERMS.md)、[隐私](../../PRIVACY.md)。

@@ -193,7 +193,7 @@ taodb is built on a deliberately small set of ideas. They are design commitments
 
 ## Memory Model (v2.0)
 
-Records are JSON envelopes with orthogonal axes (full details in [Concepts](docs/en/concepts.md)):
+Every memory is a small, structured record — not a blob of text. It knows **what kind of thing it is**, **when it happened**, **where it belongs**, **how it should be kept**, **where it came from**, and **what it replaced**. Full details in [Concepts](docs/en/concepts.md):
 
 | Axis | Values |
 |---|---|
@@ -231,7 +231,7 @@ Video:     project:campaign-q3, platform:tiktok, revision:final-cut
 
 ## Recall Contract (v2.0)
 
-MCP `taodb_recall` and HTTP `/v2/recall` share one pipeline; legacy `/v1` and MCP aliases keep old defaults:
+**Ask for what you need — by time, place, kind, anchor or budget.** MCP `taodb_recall` and HTTP `/v2/recall` share one pipeline; legacy `/v1` and MCP aliases keep old defaults:
 
 | Parameter | Default | Notes |
 |---|---|---|
@@ -260,7 +260,7 @@ Fixed legacy scoring weights: `天` 3.0 (time proximity), `地` 2.0 (container o
 
 ## MCP Tools
 
-**7 core tools** (old 11 names remain dispatch aliases):
+**Seven tools. One loop: brief → recall → work → remember → invalidate.** Old 11 names remain dispatch aliases:
 
 | Tool | Purpose |
 |------|---------|
