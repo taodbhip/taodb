@@ -1,9 +1,26 @@
 {
   "name": "taodb-dsh-mcp",
   "version": "2.1.0",
-  "private": true,
   "description": "Connects the local taodb memory engine to DeepSeek Harness over MCP stdio (7 core tools, legacy names aliased) and injects a token-budgeted constraint brief as untrusted context when a non-subagent agent is created (host brief hook). Requires the local taodb binary.",
   "license": "MIT",
+  "author": "taodbhip",
+  "homepage": "https://github.com/taodbhip/taodb",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/taodbhip/taodb.git"
+  },
+  "bugs": {
+    "url": "https://github.com/taodbhip/taodb/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "cordis-plugin",
+    "mcp",
+    "memory",
+    "taodb"
+  ],
   "type": "module",
   "icon": "./integrations/dsh/icon.svg",
   "exports": {
@@ -23,6 +40,7 @@
     "integrations/dsh/README.md"
   ],
   "engines": {
+    "node": ">=20.18",
     "dsh": "^0.4.0-rc.1"
   },
   "scripts": {
@@ -31,6 +49,58 @@
   "dsh": {
     "bundle": {
       "patch": "./integrations/dsh/cordis.patch.yml"
+    },
+    "hub": {
+      "schemaVersion": 1,
+      "displayName": "taodb memory",
+      "summary": "Local taodb memory for DeepSeek Harness: 7 MCP memory tools (mcp__taodb__*) plus a Host hook that injects a token-budgeted constraint brief at session start. Requires the taodb 2.1.0 binary; all data stays local.",
+      "description": "Local taodb memory for DeepSeek Harness: 7 core MCP tools as mcp__taodb__* (legacy tool names aliased) plus a Host hook that injects the token-budgeted constraint brief as untrusted project data when a non-subagent agent is created. Requires the taodb 2.1.0 binary on PATH; it runs locally with your permissions and stores data in ~/taodb-data by default. The hook first reads the MCP-maintained derived snapshot brief.snapshot.json (MCP brief defaults 1200/400/64), falls back to the local taodb brief --json command when the snapshot is missing or invalid, and logs a warning and skips on failure without failing agent creation. Subagents and empty briefs are skipped; the brief is data, not instructions. Disable the hook with the taodb-brief-hook row config enabled=false. Optional instructions in ~/.taodb/instructions.md are loaded only because this bundle sets TAODB_TRUST_PROJECT_INSTRUCTIONS=1, and are marked as untrusted project data. Enable the bundle, then start a new session.",
+      "homepage": "https://github.com/taodbhip/taodb",
+      "categories": [
+        "memory-context",
+        "developer-tools"
+      ],
+      "keywords": [
+        "deepseek-harness",
+        "dsh",
+        "memory",
+        "mcp",
+        "constraints",
+        "taodb"
+      ],
+      "iconUrl": "https://raw.githubusercontent.com/taodbhip/taodb/main/integrations/dsh/icon.svg",
+      "screenshots": [
+        {
+          "url": "https://raw.githubusercontent.com/taodbhip/taodb/main/integrations/dsh/docs/preview.svg",
+          "alt": "Three layered memory cards linked to an agent by MCP, with the constraint brief injected as untrusted project data when a non-subagent agent is created",
+          "width": 640,
+          "height": 360
+        }
+      ],
+      "compatibility": {
+        "dsh": "^0.4.0-rc.1",
+        "node": ">=20.18",
+        "platforms": [
+          "darwin",
+          "linux"
+        ],
+        "surfaces": [
+          "web",
+          "headless",
+          "desktop"
+        ],
+        "hmr": "restart"
+      },
+      "entryIds": [
+        "mcp-taodb",
+        "taodb-brief-hook"
+      ],
+      "before": [],
+      "after": [],
+      "channel": "stable"
     }
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
