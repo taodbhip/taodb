@@ -131,6 +131,8 @@ This repository is a **DSH bundle** (`taodb-dsh-mcp` 2.1.0): root `package.json`
 - **Connectors path (no bundle):** enable **Connectors** under **Plugins → Experimental plugins**, then add a local MCP server named `taodb` with command `taodb`, arguments `mcp`, `--data`, `./taodb-data`, and a **literal working directory** (`/Users/<you>` or your project root after `taodb init` — not empty: DSH Desktop's Host cwd is the profile directory). This gives MCP tools only, no automatic brief injection.
 - Do not enable the bundle and a Connectors server named `taodb` at the same time — `serverName` is unique in DSH's global scope. Configuration, data strategy and troubleshooting: [integrations/dsh/README.md](integrations/dsh/README.md) and [integrations/dsh/docs/INSTALL.md](integrations/dsh/docs/INSTALL.md).
 
+> **Plugin directory listing:** This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
+
 [📖 Full Documentation](docs/) — English & 中文
 
 ---
