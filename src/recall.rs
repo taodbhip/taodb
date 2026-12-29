@@ -1297,7 +1297,7 @@ mod tests {
         let mk = |ch: i64, t: i64| {
             let mut m = Memory::from_text(&format!("第{}回 事件", ch));
             m.time.absolute_ns = t;
-            m.space.containers = vec![format!("人物:甲"), format!("第{}回", ch)];
+            m.space.containers = vec!["人物:甲".to_string(), format!("第{}回", ch)];
             m
         };
         let day = 86_400_000_000_000i64;

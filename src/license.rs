@@ -885,7 +885,7 @@ fn hex_decode(raw: &str) -> Result<Vec<u8>, String> {
         return Err(format!("odd hex length {}", bytes.len()));
     }
     let mut out = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0]).ok_or_else(|| format!("invalid hex character {:?}", pair[0] as char))?;
         let lo = hex_nibble(pair[1]).ok_or_else(|| format!("invalid hex character {:?}", pair[1] as char))?;
         out.push((hi << 4) | lo);
