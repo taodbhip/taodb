@@ -35,9 +35,9 @@
 
 3. **不要同时开第二个 taodb 进程访问同一库**：MCP 运行期间 redb 被其独占（`taodb decay`/`reindex`/`brief` 等 CLI 会报 “Database already open”）。维护改用 MCP 工具 `taodb_maintain`/`taodb_decay`/`taodb_reindex`。Host hook 的快照读取不打开 store；仅当快照缺失/无效回退 CLI 时才会遇到此锁，此时会记录 warn 并跳过，不影响 agent 创建。
 
-## 路径 A：Git 仓库地址直接安装（需 push 后复测）
+## 路径 A：Git 仓库地址直接安装（已推送，已实测）
 
-> **现状**：根 `package.json` 2.1.0、根 `locale/`、`integrations/dsh/`（含 `host/`）均已在工作区实现；**待 commit/push 后**，Plugins → 添加插件 → 填 `https://github.com/taodbhip/taodb` 方可安装。本轮未对 Git URL 做端到端安装/点击验证；不要视为已发布或已上架市场。
+> **现状**：仓库 `main` 已推送并带有 `dsh-plugin` / `deepseek-harness` / `dsh` topics。Plugins → 添加插件 → 填 `https://github.com/taodbhip/taodb` 即可安装；命令行等价：`dsh plugin --profile <name> add github:taodbhip/taodb`。**DSH 插件分发走 GitHub 仓库通道，不需要 npm 账号**；各插件目录按 `dsh-plugin` topic 自动收录（见文末「分发与收录」）。npm 包 `taodb-dsh-mcp` 的清单已就绪（`dsh-hub validate` 0 警告；`npm pack --dry-run` 15 files / 53.7 kB），尚未发布到 npm。
 
 1. 打开 **Plugins** → **添加插件**。
 2. 填 `https://github.com/taodbhip/taodb` → **安装**。DSH 会做 Git 可达性检查并拉取仓库；读取根 `package.json` 的 `dsh.bundle.patch` 并校验 `engines.dsh`。
@@ -105,9 +105,13 @@ DSH Desktop 0.4.0-rc.1 自带实验性连接器 UI（`@deepseek-ai/dsh-client-ui
 {
   "name": "taodb-dsh-mcp",
   "version": "2.1.0",
-  "private": true,
   "description": "Connects the local taodb memory engine to DeepSeek Harness over MCP stdio (7 core tools, legacy names aliased) and injects a token-budgeted constraint brief as untrusted context when a non-subagent agent is created (host brief hook). Requires the local taodb binary.",
   "license": "MIT",
+  "author": "taodbhip",
+  "homepage": "https://github.com/taodbhip/taodb",
+  "repository": { "type": "git", "url": "git+https://github.com/taodbhip/taodb.git" },
+  "bugs": { "url": "https://github.com/taodbhip/taodb/issues" },
+  "keywords": ["dsh-plugin", "deepseek-harness", "dsh", "cordis-plugin", "mcp", "memory", "taodb"],
   "type": "module",
   "icon": "./integrations/dsh/icon.svg",
   "exports": {
@@ -126,17 +130,40 @@ DSH Desktop 0.4.0-rc.1 自带实验性连接器 UI（`@deepseek-ai/dsh-client-ui
     "integrations/dsh/docs",
     "integrations/dsh/README.md"
   ],
-  "engines": { "dsh": "^0.4.0-rc.1" },
+  "engines": { "node": ">=20.18", "dsh": "^0.4.0-rc.1" },
   "scripts": { "test:dsh-host": "node integrations/dsh/host/test.mjs" },
-  "dsh": { "bundle": { "patch": "./integrations/dsh/cordis.patch.yml" } }
+  "dsh": {
+    "bundle": { "patch": "./integrations/dsh/cordis.patch.yml" },
+    "hub": {
+      "schemaVersion": 1,
+      "displayName": "taodb memory",
+      "summary": "Local taodb memory for DeepSeek Harness: 7 MCP memory tools (mcp__taodb__*) plus a Host hook that injects a token-budgeted constraint brief at session start. Requires the taodb 2.1.0 binary; all data stays local.",
+      "description": "Local taodb memory for DeepSeek Harness: 7 core MCP tools as mcp__taodb__* (legacy tool names aliased) plus a Host hook that injects the token-budgeted constraint brief as untrusted project data when a non-subagent agent is created. Requires the taodb 2.1.0 binary on PATH; it runs locally with your permissions and stores data in ~/taodb-data by default. ...",
+      "homepage": "https://github.com/taodbhip/taodb",
+      "categories": ["memory-context", "developer-tools"],
+      "keywords": ["deepseek-harness", "dsh", "memory", "mcp", "constraints", "taodb"],
+      "iconUrl": "https://raw.githubusercontent.com/taodbhip/taodb/main/integrations/dsh/icon.svg",
+      "screenshots": [
+        { "url": "https://raw.githubusercontent.com/taodbhip/taodb/main/integrations/dsh/docs/preview.svg", "alt": "Three layered memory cards linked to an agent by MCP, with the constraint brief injected as untrusted project data when a non-subagent agent is created", "width": 640, "height": 360 }
+      ],
+      "compatibility": { "dsh": "^0.4.0-rc.1", "node": ">=20.18", "platforms": ["darwin", "linux"], "surfaces": ["web", "headless", "desktop"], "hmr": "restart" },
+      "entryIds": ["mcp-taodb", "taodb-brief-hook"],
+      "before": [],
+      "after": [],
+      "channel": "stable"
+    }
+  },
+  "publishConfig": { "access": "public" }
 }
 ```
+
+> 上块是结构摘要（`description` 截断）；**完整、逐字一致的内容以根 `package.json` 与 [root-package.example.json](root-package.example.json) 为准**（两份文件字节一致）。
 
 要点：
 
 - 包名保持 `taodb-dsh-mcp`，`version` 为 `2.1.0`；`exports["."]`（以及别名 `./host`）指向 Host 插件入口 `./integrations/dsh/host/index.js`，供 bundle patch 行 `name: taodb-dsh-mcp` 解析。`files` 加入 `integrations/dsh/host` 与 `package.json`（npm 也会自动带根 `package.json`/LICENSE/README）。
-- `engines.dsh: ^0.4.0-rc.1`：只实测 0.4.0-rc.1，接受 0.4.x；未验证其他版本。
-- `private: true` 适合本机/Git 直接安装；发布到 npm/市场需去掉 `private` 并补元数据（当前未发布、未上架市场）。
+- `engines.dsh: ^0.4.0-rc.1`：只实测 0.4.0-rc.1，接受 0.4.x；未验证其他版本。`engines.node: >=20.18` 为声明要求。
+- 发布元数据（2026-12-29）：已移除 `private` 并加 `publishConfig.access: "public"`，补 `repository` / `homepage` / `bugs` / `author` / `keywords` 与 `dsh.hub`（displayName/summary/description/categories/keywords/iconUrl/screenshots/compatibility/entryIds/channel）。`npx @dsh-plugin-hub/cli validate .` 通过（0 error / 0 warning）。**npm 发布尚未执行**（需要 npm 账号登录）；GitHub 通道分发不受影响。
 - `dsh.bundle.patch` 保留；`exports["./locale/*.json"]` 与 `icon` 供插件元数据读取。
 - `locale/*.json` 的 `meta.detail` 写**包根相对路径** `integrations/dsh/docs/DETAIL*.md`；`docs/DETAIL*.md` 按 DSH 规范保持为**恰好一行图片**。
 
@@ -257,6 +284,28 @@ DSH 0.4.0-rc.1 中，标题/描述走包 `exports`（`dsh-app-boot/src/package-m
 - 路径 C：Connectors → 自定义 MCP 服务器 → 打开 `taodb` → 删除；或关掉开关。
 - 只关闭自动 brief：在 profile 的 `cordis.patch.yml` 里覆盖 `id: taodb-brief-hook` 的 `config.enabled: false`（MCP 工具保持可用）。
 - 回滚仓库改动：删除根 `package.json`、根 `locale/`、`integrations/dsh/` 即可恢复原状；不影响 taodb 二进制与已有数据。
+
+## 分发与收录（GitHub 通道，无需账号）
+
+DSH 插件不绑定 npm：官方支持的安装来源有三类 —— npm 包、GitHub ref（`github:owner/repo`）、tarball（见 `dsh-doc` 发布说明）。社区插件目录普遍按 GitHub 的 `dsh-plugin` topic 自动发现。
+
+本插件分发状态（2026-12-29）：
+
+| 渠道 | 状态 | 说明 |
+|---|---|---|
+| GitHub 仓库（主通道） | 已就绪 | topics：`dsh-plugin`、`deepseek-harness`、`dsh`；`dsh plugin --profile <name> add github:taodbhip/taodb` |
+| [dsh.so](https://www.dsh.so) | 已提交（待审队列） | 通过其无账号提交通道 `POST /api/submit`，返回 `ok:true`（id `d9016ba2cf30219441483078f74ce594`）；该站重新抓取源码并扫描后入库 |
+| [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)（[dsh-market](https://github.com/dsh-market/dsh-market) 的目录来源） | PR 已提交 | PR 新增 `data/plugins/taodbhip__taodb.yml`（`category: memory`）；合并后两个站点自动收录 |
+| [DSH Plugin Hub](https://dshpluginhub.ai) | 等待自动发现 | GitHub source-only 收录（按 topic，每小时一轮），无需账号；npm 发布后自动升级为完整条目 |
+| 1024store（dshplugin.store） | 等待自动发现 | 从 `dsh-plugin` topic 同步（每日） |
+| npm（`taodb-dsh-mcp`） | 清单就绪，未发布 | 可选，只为了 `dsh plugin add taodb-dsh-mcp` 的安装便利；需要 npm 账号凭据 |
+
+校验与打包自查：
+
+```bash
+npx @dsh-plugin-hub/cli validate .   # {"kind":"plugin",...,"warnings":[]}
+npm pack --dry-run                     # 15 files / 53.7 kB（含 README、LICENSE、locale、host、patch、docs、icon）
+```
 
 ## 参考（DSH 0.4.0-rc.1 安装版，路径均在 app.asar 内）
 

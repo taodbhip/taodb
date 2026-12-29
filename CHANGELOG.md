@@ -49,6 +49,14 @@ All notable changes to taodb will be documented in this file.
 - **README 占位符修复**：`@@SUITES@@` / `@@TESTS@@` → **46 test targets / 514 passed**（实测 `cargo test --all-features --locked`）。
 - **一致性**：各文档页状态横幅由 v2.0 改为 v2.1（concepts / usage / faq / getting-started / USAGE / SECURITY / why-not-vector-db），`taodb --version` 示例改为 `taodb 2.1.0`。
 
+### DSH plugin distribution (listing, 2026-12-29)
+
+- **`package.json` 发布就绪**：移除 `private: true`（加 `publishConfig.access: "public"`），补 `repository` / `homepage` / `bugs` / `author` / `keywords`（`dsh-plugin`、`deepseek-harness`、`dsh`、`cordis-plugin`）与 `dsh.hub` 元数据（displayName/summary/description/categories/keywords/iconUrl/screenshots/compatibility/entryIds/channel）；`engines.node >=20.18`。`npx @dsh-plugin-hub/cli validate .` → 0 error / 0 warning；`npm pack --dry-run` → 15 files / 53.7 kB。
+- **GitHub 分发通道（无需账号）**：仓库 topics 增加 `dsh-plugin`、`deepseek-harness`、`dsh`；`dsh plugin --profile <name> add github:taodbhip/taodb` 即可安装——DSH 插件分发不依赖 npm。
+- **目录收录**：dsh.so 提交（`POST /api/submit` → `ok:true`，待审队列）；awesome-dsh-plugin PR #27920（`data/plugins/taodbhip__taodb.yml`，合并后 dsh-market 收录）；DSH Plugin Hub / 1024store 等按 `dsh-plugin` topic 自动发现，待其同步轮次。
+- **npm**：未发布（需要 npm 账号凭据）；发布后 `dsh plugin add taodb-dsh-mcp` 可作为便捷安装方式，DSH Plugin Hub 的 source-only 条目自动升级为完整条目。
+- 文档：`integrations/dsh/docs/INSTALL.md` 路径 A 现状更新 + 新增「分发与收录」；README Release status 补 GitHub 安装命令。
+
 ## [2.0.0] - 2026-12-28
 
 **主题：v2.0 —— schema v2 / JSON envelope、7 工具收敛、约束分级与预算 brief、统一检索管线、遗忘阶梯 + 审计、capture inbox / 可回滚 consolidation、daemon UDS、Team/ACL 与 `/v2` HTTP、CLI v2、迁移与基准目录。默认路径仍是本地优先、零 LLM/embedding/网络；`hybrid` 可选且默认关闭（哈希 n-gram，非语义）。**

@@ -25,7 +25,7 @@ taodb is the memory layer for LLM agents — local-first, evidence-first, determ
 >
 > [What's new in v2.1](#whats-new-in-v21) · [Pricing](docs/en/pricing.md) · [Commercial & Licensing](COMMERCIAL.md) · [中文摘要](#中文摘要)
 
-> **Release status (2026-12-28):** v2.1.0 is released on GitHub (`main` + tag `v2.1.0`; 46 test targets / 514 tests, clippy/fmt clean, real MCP/HTTP/CLI/daemon/DSH E2E). crates.io and npm are **not** published yet; install the binary from source and the DSH bundle from this Git repository or a local checkout.
+> **Release status (2026-12-28):** v2.1.0 is released on GitHub (`main` + tag `v2.1.0`; 46 test targets / 514 tests, clippy/fmt clean, real MCP/HTTP/CLI/daemon/DSH E2E). crates.io and npm are **not** published yet; install the binary from source and the DSH bundle directly from this Git repository (`dsh plugin --profile desktop add github:taodbhip/taodb` — the repo carries the `dsh-plugin` topic for DSH plugin directories) or a local checkout.
 
 ## What You Build, What Your Agent Remembers
 
