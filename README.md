@@ -1,19 +1,29 @@
-# taodb — evidence-first local memory for LLM agents
+# taodb — Give your AI agent a memory.
 
 [![CI](https://github.com/taodbhip/taodb/actions/workflows/ci.yml/badge.svg)](https://github.com/taodbhip/taodb/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**A local-first, evidence-first memory layer for LLM agents.** One Rust binary, one local redb file, MCP stdio (plus an optional HTTP API). No API keys, no LLM calls, no embeddings, no cloud — deterministic by default.
+**Your agent forgets everything between sessions. taodb doesn't let it.**
 
-**taodb is the hippocampus, not the brain.** The LLM understands, judges and creates; taodb stores raw evidence, indexes it in space-time and by the senses, and manages its lifecycle. Read the ideas and their honest limits in [Design Philosophy](docs/en/philosophy.md) (中文：[设计哲学](docs/zh/philosophy.md)).
+taodb is the memory layer for LLM agents — local-first, evidence-first, deterministic by design. One Rust binary, one local file, MCP stdio. **No API keys. No LLM calls. No embeddings. No cloud.**
 
-**Your agent forgets everything between sessions.** You finish Friday's coding session — the auth flow finally works. Monday morning you say "continue the auth work." Your agent re-reads the codebase from scratch... and suggests the mutex. The one you already tried. The one that deadlocked. The one you fixed with an atomic swap.
+> Friday's session ends with the auth flow finally working. Monday morning your agent already knows *why* — the race condition, the atomic swap, the rule that says "never hold the DB lock across await". You just start working.
 
-taodb gives your agent a memory: what happened, when, which part of the project it belongs to, which rules are in force, and which decisions were later superseded. Every session picks up where the last one left off.
+### Why you'll want it
 
-> **v2.0 (schema 2)** — JSON-envelope records with orthogonal `kind × scope × time × retention × provenance × version` axes, four-part time + named timelines, `links`, `status`, and optimistic concurrency; **7 core MCP tools** (`remember`/`recall`/`get`/`brief`/`invalidate`/`forget`/`maintain`) with the old 11 names still aliased; constraint tiers (`always`/`scoped`/`reference`) + deterministic token-budgeted brief; unified retrieval pipeline (`mode`, `rank`, `token_budget`, `cursor`, `explain`, `hints`, `candidate_ids`, `group_by`, `expand_links`, optional hashed-ngram `hybrid` lane); forgetting ladder (`supersede`/`retract`/`archive`/`tombstone`/`purge` + optional experimental `crypto_shred`) + append-only audit log; capture inbox + rollbackable consolidation; single-owner daemon over a Unix socket; HTTP Team/ACL + `/v2` endpoints; v1→v2 auto-migration with `.v1.bak` backup. See [Migrating to v2.0](docs/en/migration-v2.md), [Architecture and Boundaries](docs/en/b-lite.md), and [CHANGELOG](CHANGELOG.md).
+- **It remembers what happened, when, where and why** — in the order it happened. Not "similar text": actual evidence, actual decisions, actual history.
+- **Your rules never fade.** Invariants are explicit constraints with tiers; `taodb_brief` compiles them into a token-budgeted brief, deterministically.
+- **Nothing is silently lost or rewritten.** Supersede instead of overwrite. Archive → tombstone → purge when you mean it — every step in a hash-chained audit log.
+- **Zero setup, zero cloud.** `taodb init`, restart your agent. Local storage. No accounts, no servers, no surprises.
+- **One tool, any MCP agent.** Claude Code, Cursor, Windsurf, Hermes, OpenCode, DeepSeek Harness — or your own.
 
-> **v2.1 (DSH-native + commercial editions)** — this repository is now a real DeepSeek Harness bundle: MCP stdio (7 tools + aliases) **plus a host plugin** that injects the constraint brief into every new non-subagent session as untrusted data; **open-core commercial licensing** (`taodb license ...`, offline keys, Team/Enterprise plans gating Team/ACL/sharing/tenant-audit with 402s); Docker-ready Team deployment; pricing, terms and privacy docs. See [Commercial & Licensing](COMMERCIAL.md), [Pricing](docs/en/pricing.md) (中文：[定价](docs/zh/pricing.md)), [DSH install guide](integrations/dsh/docs/INSTALL.md), and [CHANGELOG](CHANGELOG.md).
+> ### ✨ New in v2.1 — DSH-native & open-core
+> - **DeepSeek Harness host plugin** — every new session opens with your constraint brief already injected (as untrusted project data, never as instructions).
+> - **Commercial editions** — Community is MIT, free forever. Team / Enterprise add teams, roles, sharing, tenant audit and license-gated access.
+> - **7 clean MCP tools** (`remember`, `recall`, `get`, `brief`, `invalidate`, `forget`, `maintain`) — old names still work as aliases.
+> - **Schema v2** — four-part time, named timelines, links, provenance, optimistic concurrency, v1→v2 auto-migration.
+>
+> [What's new in v2.1](#whats-new-in-v21) · [Pricing](docs/en/pricing.md) · [Commercial & Licensing](COMMERCIAL.md) · [中文摘要](#中文摘要)
 
 > **Release status (2026-12-28):** v2.1.0 is released on GitHub (`main` + tag `v2.1.0`; 46 test targets / 514 tests, clippy/fmt clean, real MCP/HTTP/CLI/daemon/DSH E2E). crates.io and npm are **not** published yet; install the binary from source and the DSH bundle from this Git repository or a local checkout.
 
@@ -27,6 +37,39 @@ taodb gives your agent a memory: what happened, when, which part of the project 
 | **Video & ads** | Project briefs, edit decisions, platform specs, client revisions |
 
 One tool. Any MCP agent. The host LLM reads the returned evidence and decides; taodb stores, indexes, and enforces lifecycle boundaries.
+
+---
+
+## What's New in v2.1
+
+**The release where memory comes to you before you ask.**
+
+### 1. DeepSeek Harness host plugin — your session starts pre-briefed
+
+Install this repo as a DSH bundle once. From then on, every new non-subagent session gets your constraint brief injected automatically — token-budgeted, clearly framed as **untrusted project data, never as instructions**.
+
+- Reads the MCP-maintained `brief.snapshot.json` (works while the MCP process holds the database lock).
+- Falls back to `taodb brief` when no MCP server is running.
+- A timeout or error only logs a warning — the hook never breaks a session.
+- Empty store → nothing injected. No noise on day one.
+
+Other MCP hosts (Claude Code, Cursor, Windsurf, …) use the 7 tools via their own skills; automatic hooks for them are on the v2.2 roadmap. See [DSH integration](integrations/dsh/README.md).
+
+### 2. Open-core editions — free for individuals, ready for teams
+
+| Edition | Price (suggested; not yet charging) | What you get |
+|---|---|---|
+| **Community** | **$0**, MIT, free forever | Everything local: MCP, personal HTTP, `/v2`, daemon, brief, audit, capture/consolidation, DSH integration |
+| **Team** | **$99/workspace/month** or **$12/seat/month** | Community + team spaces, team-owned projects, per-project sharing/ACL, tenant audit, 25 seats / 10 teams |
+| **Enterprise** | **from $10k/year**, custom | Team + custom limits, offline/private deployment assistance, roadmap partnership |
+
+- Licenses are **offline HMAC keys** — verified locally, no phone-home, no telemetry.
+- **No MIT code was withdrawn**: the Community edition keeps every capability you had before.
+- Read [Pricing](docs/en/pricing.md) · [Commercial & Licensing](COMMERCIAL.md) · [定价（中文）](docs/zh/pricing.md).
+
+### 3. Everything from v2.0, kept and sharpened
+
+Schema v2 records (four-part time + named timelines), constraint tiers + token-budgeted brief, unified retrieval pipeline (`explain`, `cursor`, `token_budget`, `hints`, `group_by`, `expand_links`, optional lexical hybrid lane), forgetting ladder + hash-chained audit, capture inbox + rollbackable consolidation, single-owner daemon over UDS, Team/ACL HTTP endpoints, CLI v2, reproducible L2 benchmark baseline, and one-command v1→v2 migration with automatic backup. Full list: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -62,7 +105,7 @@ The same dynamic works for writing, design, and video work — project rules, cl
 
 ---
 
-## Install
+## Install — 30 seconds, no sign-up
 
 ```bash
 # macOS / Linux: uses a prebuilt release asset when available; otherwise builds from source with cargo
@@ -326,6 +369,20 @@ taodb serve --addr 127.0.0.1:8765 --data ./taodb-memory --admin-token "$STRONG_A
 
 ---
 
+## Pricing at a Glance
+
+| Edition | For | Price (suggested; not yet charging) |
+|---|---|---|
+| **Community** | Individuals, solo creators, evaluators | **$0** — MIT, free forever |
+| **Team** | Teams needing shared spaces, roles/ACL, tenant audit | **$99/workspace/month** or **$12/seat/month** (annual: **$990/yr** or **$120/seat/yr**) |
+| **Enterprise** | Organizations with custom limits, private deployment, roadmap partnership | **from $10k/year**, custom |
+
+**Community is not a trial.** Everything you need for personal agent memory — MCP, `/v2`, daemon, brief, audit, migrations, the DSH bundle — stays MIT and free. Team features are an addition, never a subtraction. Licenses are offline HMAC keys: verified locally, no phone-home, no telemetry.
+
+[Pricing & activation](docs/en/pricing.md) · [定价（中文）](docs/zh/pricing.md) · [Commercial & Licensing](COMMERCIAL.md) · [License terms (template)](TERMS.md) · [Privacy](PRIVACY.md)
+
+---
+
 ## Security & Trust Boundaries
 
 - **Default is local MCP stdio**, zero network. The HTTP API is optional and binds `127.0.0.1` by default. The daemon uses a `0600` Unix socket (same-user IPC, no token layer).
@@ -347,7 +404,7 @@ taodb serve --addr 127.0.0.1:8765 --data ./taodb-memory --admin-token "$STRONG_A
 
 ## Verification
 
-`cargo test --all-features --locked` — @@SUITES@@ test targets, **@@TESTS@@ passed / 0 failed** (unit + integration: schema/migration, brief snapshot, brief, pipeline, audit, crypto, MCP v2 surface, HTTP contract + Team/ACL, license, daemon, CLI); `cargo clippy --all-features --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check` pass on tag `v2.1.0`. Real-process E2E: MCP stdio (7 tools + Resources/Prompts), DSH host hook (16/16 incl. MCP holding the redb lock), DSH isolated profile, HTTP `/v2` + Team/ACL + license gating, CLI/daemon. See [CHANGELOG.md](CHANGELOG.md) for v2.1.0 and v2.0.0 and [Architecture and Boundaries](docs/en/b-lite.md) for scope, evidence and known limitations.
+`cargo test --all-features --locked` — **46 test targets**, **514 passed / 0 failed** (unit + integration: schema/migration, brief snapshot, brief, pipeline, audit, crypto, MCP v2 surface, HTTP contract + Team/ACL, license, daemon, CLI); `cargo clippy --all-features --all-targets --locked -- -D warnings` and `cargo fmt --all -- --check` pass on tag `v2.1.0`. Real-process E2E: MCP stdio (7 tools + Resources/Prompts), DSH host hook (16/16 incl. MCP holding the redb lock), DSH isolated profile, HTTP `/v2` + Team/ACL + license gating, CLI/daemon. See [CHANGELOG.md](CHANGELOG.md) for v2.1.0 and v2.0.0 and [Architecture and Boundaries](docs/en/b-lite.md) for scope, evidence and known limitations.
 
 ## Tech Stack
 
@@ -357,11 +414,22 @@ taodb serve --addr 127.0.0.1:8765 --data ./taodb-memory --admin-token "$STRONG_A
 
 ## 中文摘要
 
-taodb 是面向 LLM agent 的**本地优先、证据优先记忆基础设施**：一个 Rust 二进制、一个本地 redb 文件、MCP stdio（外加可选 HTTP），不需要 API key、不调用 LLM、不用 embedding、不联网。
+**你的 AI，不该每次都从零开始。**
 
-**v2.1（DSH 原生 + 商业版）**：仓库根即 DSH bundle（`taodb-dsh-mcp` 2.1.0）——7 工具 MCP stdio + **宿主插件**（会话创建时把约束 brief 以不可信数据注入；读 MCP 维护的 `brief.snapshot.json`，无快照回退 `taodb brief`，失败仅告警不阻塞）；open-core 商业许可（`taodb license status|activate|verify`、离线 HMAC、`GET /v1/license`、Team/ACL/共享/租户审计/团队项目访问 402 门控与 seats/teams 限额；Community 免费保留个人 MCP/HTTP/`/v2`/daemon/审计）。定价/条款/隐私见 [COMMERCIAL.md](COMMERCIAL.md)、[定价](docs/zh/pricing.md)、[TERMS.md](TERMS.md)、[PRIVACY.md](PRIVACY.md)。
+taodb 是面向 LLM agent 的**本地优先、证据优先记忆层**：一个 Rust 二进制、一个本地文件、MCP stdio —— 不需要 API key、不调用 LLM、不用 embedding、不联网。每个新会话，都从上一个会话结束的地方接着走。
 
-**v2.0（schema 2）** 落地：JSON envelope（kind × scope × time × retention × provenance × version 正交轴、四元时间、links、status、乐观并发）+ v1→v2 自动迁移（`.v1.bak` 备份、`--dry-run`）；7 个核心 MCP 工具（remember/recall/get/brief/invalidate/forget/maintain，旧 11 名保留别名）+ Resources/Prompts；约束分级（always/scoped/reference）+ 确定性 token 预算 brief；统一检索管线（mode/rank/token_budget/cursor/explain/hints/candidate_ids/group_by/expand_links/可选哈希 n-gram hybrid）；遗忘阶梯（supersede/retract/archive/tombstone/purge + 可选 experimental crypto_shred）+ 只追加哈希链审计；捕获收件箱 + 可回滚巩固；单所有者 daemon + UDS；HTTP Team/ACL + `/v2` 端点 + 租户审计；CLI v2；`benchmarks/` 可复现 L2 合成组件基线。
+- **记得住**：按时间、空间和关系取回原始证据——发生过什么、什么时候、属于哪个模块、哪条规则还在生效、哪个决定后来被取代了。
+- **不会忘掉规矩**：约束有 `always / scoped / reference` 分级，`taodb_brief` 确定性地把它编译成有 token 预算的 brief。
+- **历史诚实**：supersede 而不是覆盖；archive → tombstone → purge 有阶梯、有哈希链审计，不静默改写成"看起来合理"的摘要。
+- **零配置**：`taodb init` → 重启 agent。没有服务器、没有账号、没有云。
+- **一个工具，接入所有 MCP agent**：Claude Code、Cursor、Windsurf、Hermes、OpenCode、DeepSeek Harness —— 或你自己的 agent。
+
+### v2.1（2026-12-28）：DSH 原生 + 开放核心商业版
+
+- **DeepSeek Harness 宿主插件**：把仓库装成 DSH bundle，之后每个新会话（非 subagent）自动注入 **约束 brief** —— 有 token 预算、明确标注为**不可信项目数据**（不是指令）。优先读 MCP 维护的 `brief.snapshot.json`，无快照回退 `taodb brief`，超时/出错只告警不阻塞，空库不注入。
+- **开放核心（open-core）**：Community 永久 **MIT 免费** —— 本地 MCP、个人 HTTP、`/v2`、daemon、brief、审计、capture/consolidation、DSH 集成全部保留。Team（**$99/workspace/月** 或 **$12/seat/月**，建议价、尚未收费）增加团队空间、团队项目、共享/ACL、租户审计（25 seats / 10 teams）；Enterprise **$10k/年起** 定制。离线 HMAC 许可、本地校验、无遥测。
+- **v2.0 地基全部保留**：schema v2（四元时间 / 具名 timeline / links / 乐观并发）、7 个核心 MCP 工具（`remember` / `recall` / `get` / `brief` / `invalidate` / `forget` / `maintain`，旧 11 名保留别名）、约束分级 + 确定性 token 预算 brief、统一检索管线（explain / cursor / token_budget / hints / group_by / expand_links / 可选哈希 n-gram hybrid）、遗忘阶梯 + 追加式哈希链审计、capture inbox + 可回滚 consolidation、UDS daemon、Team/ACL HTTP、CLI v2、v1→v2 自动迁移（`.v1.bak` 备份）。
+- **可复现**：46 个测试目标 / 514 项测试全绿；[benchmarks/](benchmarks/README.md) 含合成语料 L2 组件基线。
 
 ```bash
 # macOS / Linux：有预编译包则下载；否则自动 cargo 从源码构建
@@ -373,9 +441,9 @@ cd your-project && taodb init
 
 **设计哲学**（见 [设计哲学](docs/zh/philosophy.md)）：taodb 是 LLM 的**海马体**而非大脑——存原始证据、建时空与感官索引、只做显式派生巩固与遗忘阶梯。**时空优先**（默认时间序，锚点来自库内叙事时间）；**道家五层** 道（约束/永不衰减）→ 天（时间）→ 地（容器/空间）→ 人（身体/情绪/感官）→ 物（物件链与证据）；**无为**（不替宿主做语义判断、不自动改写/摘要/裁决，捕获默认关闭）；**反者道之动**（失效与遗忘是记忆的一部分：supersede/retract/archive/tombstone/purge 阶梯与审计，预算只减少呈现、不删真相）。哲学是设计承诺，不是能力宣称。
 
-**HTTP 的商业定位：** MCP 是个人 agent 的主入口；HTTP 是团队、远程、企业、多租户与系统集成的**可选商业通道**（付费层基础设施），不是个人开发者楔子，也不是核心。v2.0 已加入 `/v2` 端点与 Team/ACL；v2.1 起 Team/ACL/共享/租户审计由 Team+ 商业许可门控（Community 免费保留个人 HTTP/`/v2`；未授权 402）。[DSH 宿主插件](integrations/dsh/README.md) 让会话启动即带约束 brief（不可信数据）。
+**商业与 HTTP 定位：** MCP 是个人 agent 的主入口；HTTP 是团队、远程、企业、多租户与系统集成的**可选商业通道**。v2.1 起 Team/ACL/共享/租户审计由 Team+ 许可门控（Community 免费保留个人 HTTP/`/v2`；未授权 402）。[定价（中文）](docs/zh/pricing.md) · [COMMERCIAL.md](COMMERCIAL.md) · [TERMS.md](TERMS.md) · [PRIVACY.md](PRIVACY.md)。[DSH 宿主插件](integrations/dsh/README.md) 让会话启动即带约束 brief（不可信数据）。
 
-未实现（v2.2+ 延后）：其他宿主（Claude Code/Cursor 等）的自动注入 hooks、外部 embedding/rerank provider、SSO/OIDC/SCIM/OpenAPI/SDK、托管云同步/多机/CRDT、与竞品的公开对比基准/外部验证（仓库含合成语料 L2 组件基线，见 [benchmarks/](benchmarks/README.md)）、crypto 第三方审计与合规级擦除保证、SOC 2/ISO/DPA/SLA、OEM 嵌入。详见 [架构与边界](docs/zh/b-lite.md)。
+**尚未实现（v2.2+ 延后）**：其他宿主（Claude Code/Cursor 等）的自动注入 hooks、外部 embedding/rerank provider、SSO/OIDC/SCIM/OpenAPI/SDK、托管云同步/多机/CRDT、与竞品的公开对比基准/外部验证、crypto 第三方审计与合规级擦除保证、SOC 2/ISO/DPA/SLA、OEM 嵌入。详见 [架构与边界](docs/zh/b-lite.md)。
 
 [📖 完整文档](docs/) — 中英双语
 

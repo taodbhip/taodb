@@ -1,6 +1,8 @@
 # 快速入门
 
-> **状态：** 本指南描述 **v2.0**（schema 2）。见 [设计哲学](philosophy.md)、[架构与边界](b-lite.md)；从 v1.21 升级见 [迁移到 v2.0](migration-v2.md)。
+> **30 秒，给你的 AI 装上记忆。**
+>
+> 状态：v2.1（schema 2）。见 [设计哲学](philosophy.md)、[架构与边界](b-lite.md)；从 v1.21 升级见 [迁移到 v2.0](migration-v2.md)。
 
 ## 前提条件
 
@@ -21,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | ba
 验证：
 
 ```bash
-taodb --version   # → taodb 2.0.0
+taodb --version   # → taodb 2.1.0
 ```
 
 ## 初始化项目

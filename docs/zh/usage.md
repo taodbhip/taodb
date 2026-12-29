@@ -2,7 +2,7 @@
 
 LLM agent 使用 taoDB 的实践工作流。
 
-> **状态：** 描述 **v2.0**（schema 2）。工具面：7 个核心 MCP 工具（`taodb_remember`、`taodb_recall`、`taodb_get`、`taodb_brief`、`taodb_invalidate`、`taodb_forget`、`taodb_maintain`）；v1.21 旧名保留为别名。设计理念见 [设计哲学](philosophy.md)，完整参数见 [API 参考](api-reference.md)。
+> **状态：** 描述 **v2.1**（schema 2）。工具面：7 个核心 MCP 工具（`taodb_remember`、`taodb_recall`、`taodb_get`、`taodb_brief`、`taodb_invalidate`、`taodb_forget`、`taodb_maintain`）；v1.21 旧名保留为别名。设计理念见 [设计哲学](philosophy.md)，完整参数见 [API 参考](api-reference.md)。
 
 ## 核心循环
 

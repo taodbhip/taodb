@@ -2,7 +2,7 @@
 
 Practical workflows for using taodb with your LLM agent.
 
-> **Status:** describes **v2.0** (schema 2). Tool surface: 7 core MCP tools (`taodb_remember`, `taodb_recall`, `taodb_get`, `taodb_brief`, `taodb_invalidate`, `taodb_forget`, `taodb_maintain`); v1.21 names remain aliases. Design ideas: [Design Philosophy](philosophy.md). Full parameters: [API Reference](api-reference.md).
+> **Status:** describes **v2.1** (schema 2). Tool surface: 7 core MCP tools (`taodb_remember`, `taodb_recall`, `taodb_get`, `taodb_brief`, `taodb_invalidate`, `taodb_forget`, `taodb_maintain`); v1.21 names remain aliases. Design ideas: [Design Philosophy](philosophy.md). Full parameters: [API Reference](api-reference.md).
 
 ## The Core Loop
 

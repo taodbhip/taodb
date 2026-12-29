@@ -6,7 +6,7 @@ This is the question we get most. The short answer: **a vector database answers 
 
 This document explains why, with concrete queries and the design principles that follow. It deliberately avoids presenting unreproducible benchmarks.
 
-> **Status:** v2.0 (schema 2) is the current release. For the design philosophy behind these choices (hippocampus, space-time, the five layers 道生天，天生地，地生人，人生物, 无为, 反者道之动), see [Design Philosophy](en/philosophy.md) / [设计哲学](zh/philosophy.md). The optional `hybrid` lane is a hashed n-gram vector — still lexical, not a semantic embedding, and off by default.
+> **Status:** v2.1 (schema 2) is the current release. For the design philosophy behind these choices (hippocampus, space-time, the five layers 道生天，天生地，地生人，人生物, 无为, 反者道之动), see [Design Philosophy](en/philosophy.md) / [设计哲学](zh/philosophy.md). The optional `hybrid` lane is a hashed n-gram vector — still lexical, not a semantic embedding, and off by default.
 
 ---
 

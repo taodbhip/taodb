@@ -4,6 +4,14 @@
 
 本页覆盖版本划分、功能矩阵、建议定价、如何激活许可，以及常见问题的如实回答。open-core 边界与诚信声明见 [COMMERCIAL.md](../../COMMERCIAL.md)；许可条款模板见 [TERMS.md](../../TERMS.md)；数据处理见 [PRIVACY.md](../../PRIVACY.md)。
 
+## 选哪一版？一眼看懂
+
+- **一个人用 → Community，$0，永久 MIT。** 本地 MCP、个人 HTTP、`/v2`、daemon、brief、审计、DSH 集成全都在；不用 key、不过期、不联网。
+- **几个人共享一个 taodb → Team。** 团队空间、团队所属项目、按项目共享 / ACL、租户审计，默认 25 seats / 10 teams。**$99/workspace/月** 或 **$12/seat/月**。
+- **组织级 / 私有化 / 定制 → Enterprise。** 自定义或不限 seats / teams、私有化部署协助、路线图优先级合作。**$10k/年起**。
+
+**一句话：个人记忆永远免费，团队协作才需要许可。** 不按记忆条数、记录数或 token 收费，也不赚模型推理差价。
+
 ## 开源 Core：永久免费
 
 **taodb Core 采用 MIT 许可，永久免费——不是试用版，也不是被阉割的社区版。**

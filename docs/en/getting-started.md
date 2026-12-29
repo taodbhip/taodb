@@ -1,6 +1,8 @@
 # Getting Started
 
-> **Status:** this guide describes **v2.0** (schema 2). See [Design Philosophy](philosophy.md), [Architecture and Boundaries](b-lite.md), and [Migrating to v2.0](migration-v2.md) if you are upgrading from v1.21.
+> **30 seconds to give your AI a memory.**
+>
+> Status: v2.1 (schema 2). See [Design Philosophy](philosophy.md), [Architecture and Boundaries](b-lite.md), and [Migrating to v2.0](migration-v2.md) if you are upgrading from v1.21.
 
 ## Prerequisites
 
@@ -21,7 +23,7 @@ This downloads the prebuilt binary for your platform and installs it to `/usr/lo
 Verify:
 
 ```bash
-taodb --version   # → taodb 2.0.0
+taodb --version   # → taodb 2.1.0
 ```
 
 ## Initialize Your Project

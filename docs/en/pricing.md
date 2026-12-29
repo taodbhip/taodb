@@ -4,6 +4,14 @@
 
 This page covers the editions, feature matrix, suggested pricing, how to activate a license, and honest answers to common questions. For the open-core boundary and integrity statement see [COMMERCIAL.md](../../COMMERCIAL.md); for the license template see [TERMS.md](../../TERMS.md); for data handling see [PRIVACY.md](../../PRIVACY.md).
 
+## Which edition is for me?
+
+- **Just you → Community, $0, MIT forever.** Local MCP, personal HTTP, `/v2`, daemon, brief, audit, DSH integration — all included. No key, no expiry, no network.
+- **A team sharing one taodb → Team.** Team spaces, team-owned projects, per-project sharing / ACL, tenant audit; default 25 seats / 10 teams. **$99/workspace/month** or **$12/seat/month**.
+- **Organization-wide / private / custom → Enterprise.** Custom or unlimited seats and teams, private deployment assistance, roadmap partnership. **from $10k/year**.
+
+**In one line: personal memory is free forever; team collaboration is what the license unlocks.** No per-memory, per-record or per-token charges — and no margin on model inference.
+
 ## Open-Source Core: Free Forever
 
 **The taodb Core is MIT-licensed and free forever — not a trial, not a crippled community edition.**

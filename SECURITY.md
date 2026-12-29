@@ -1,6 +1,6 @@
 # Security Policy
 
-> **Status:** describes **v2.0** (schema 2). v2.0 adds Team/ACL, the append-only hash-chained audit log, the forgetting ladder, optional **experimental** crypto-shredding, capture inbox/quarantine, provenance/authority, and the local daemon socket (`0600`). See [Architecture and Boundaries](docs/en/b-lite.md) for what is implemented vs. deferred.
+> **Status:** describes **v2.1** (schema 2). v2.0 adds Team/ACL, the append-only hash-chained audit log, the forgetting ladder, optional **experimental** crypto-shredding, capture inbox/quarantine, provenance/authority, and the local daemon socket (`0600`); v2.1 adds the DSH host brief hook and the offline commercial license layer. See [Architecture and Boundaries](docs/en/b-lite.md) for what is implemented vs. deferred.
 
 ## Supported Versions
 

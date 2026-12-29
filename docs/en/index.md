@@ -1,113 +1,112 @@
-# taodb — Evidence-First Memory Infrastructure for LLM Agents
+# TaoDB — Give your AI a hippocampus that never forgets.
 
-> **Status:** **v2.1.0** (schema 2) is released (tag `v2.1.0`, 2026-12-28). v2.1.0 adds the DSH host brief-injection plugin and open-core commercial licensing; v2.0 capabilities are all retained. See [Design Philosophy](philosophy.md) for the ideas behind taodb, [Architecture and Boundaries](b-lite.md) for what is implemented vs. deferred, [Migrating to v2.0](migration-v2.md) for upgrades, and the commercial pages below.
+> **v2.1.0 is released** (tag `v2.1.0`, 2026-12-28): DSH-native + open-core commercial editions. Ideas behind it: [Design Philosophy](philosophy.md). Implemented vs. deferred boundaries: [Architecture and Boundaries](b-lite.md). Upgrading: [Migrating to v2.0](migration-v2.md).
+>
+> **Commercial & licensing:** the Community edition is **MIT, free forever**; Team/Enterprise are commercial licenses (suggested prices, **not yet charging**). See [Pricing & Licensing](pricing.md) · [Commercial & Licensing](../../COMMERCIAL.md) · [License terms (template)](../../TERMS.md) · [Privacy Statement](../../PRIVACY.md). 中文：[定价与许可](../zh/pricing.md).
 
-**Commercial & licensing:** open-core — the Core is MIT and free forever; Team/Enterprise are commercial licenses (suggested prices, **not yet charging**). See [Pricing & Licensing](pricing.md) · [Commercial & Licensing](../../COMMERCIAL.md) · [Commercial License Terms (template)](../../TERMS.md) · [Privacy Statement](../../PRIVACY.md). 中文：[定价与许可](../zh/pricing.md)。
+## Your agent shouldn't start from zero
 
-## The Problem
+Friday's session ends with the auth flow finally working. Monday morning you say "continue the refresh-token work" — your agent re-reads the codebase from scratch and suggests a mutex.
 
-LLM agents are amnesiacs. AI writers lose their narrative thread, AI designers forget their design system, AI video producers re-explain client briefs every session, and coding agents reopen your project without knowing what you fixed last week or which architectural decisions led to today's code.
+The one you tried last week. The one that deadlocked. The one you replaced with an atomic swap. Here we go again.
 
-Vector databases don't fix this on their own. They give you "semantically similar" text — but similarity is not continuity. Knowing that a chunk of code is "about authentication" is not the same as knowing that "we patched a token rotation race condition in auth.rs on sprint 3, and that decision was later superseded by X."
+**LLM agents are amnesiacs.** Writers lose the narrative thread. Designers forget the design system. Video producers re-explain the client brief every time. Coding agents reopen your project without knowing what you fixed last week or which architecture decisions led to today's code.
 
-**LLMs need memory. Evidence-first, time- and place-indexed memory, with explicit rules and an honest invalidation history.**
+**Vector databases don't fix this.** They give you "semantically similar" text — but similarity is not continuity. Knowing a chunk of code is "about authentication" is not the same as knowing "we patched a token-rotation race in sprint 3, and that approach was later superseded."
 
-## What taodb Is
+**LLMs need memory: evidence-first, indexed in time and space, with explicit rules and an honest invalidation history.**
 
-taodb is **local-first, verifiable, evidence-first memory infrastructure for LLM agents**. It stores raw memories as evidence and retrieves them using structural indices — time, containers, energy floor, and the supersession chain — plus a lightweight deterministic lexical overlap feature as an auxiliary signal.
+## Why TaoDB
 
-```
-Write:  agent produces a memory → taodb stores the raw text with time + containers + explicit type/floor
-Recall: agent needs context → taodb returns raw evidence from that time window + spatial scope,
-        in chronological order by default (recent_first optional)
-        → the LLM reads the raw evidence and decides relevance
-```
+- **It remembers.** Raw evidence retrieved by time, container and relationship — what happened, when, which module, which rules are in force, which decisions were superseded.
+- **Rules never fade.** Explicit constraints (`always` / `scoped` / `reference` tiers) never decay; `taodb_brief` deterministically compiles them into a token-budgeted brief where truncation and omission stay visible.
+- **Honest history.** Supersede instead of overwrite. `archive → tombstone → purge` is a ladder with a hash-chained audit log. No silent rewriting, no quietly dropped evidence.
+- **Zero setup, local first.** One Rust binary, one local redb file, MCP stdio. No network, no ports, no API keys, no LLM calls, no embeddings by default.
+- **One tool, any MCP agent.** Claude Code, Cursor, Windsurf, Hermes, OpenCode, DeepSeek Harness — or your own agent.
 
-What taodb does:
+## What's new in v2.1 (2026-12-28): memory arrives before you ask
 
-1. **Temporal indexing** — Every record carries four-part time (`occurred` / `presentation` / `recorded` / `valid`) and an envelope `timeline` (named timelines are definable). Recall by time window: "what happened in the last 5 chapters / 30 days." Anchors are derived from stored memories or an explicit anchor, not silently from the system clock.
-2. **Spatial indexing** — Every record has container tags: `module:auth`, `人物:桑安歌`, `场景:邯郸酒肆`, plus a `scope`. Recall by spatial scope, with explicit sibling-container expansion.
-3. **Explicit rules, tiers, and retention** — `memory_type=constraint` / `kind=constraint` rules never decay; tiers `always` / `scoped` / `reference` are compiled by `taodb_brief` into a deterministic, token-budgeted brief (stale/omitted/truncated visible). Narrative memories decay along `1 / (1 + dt / 30 narrative days)` and are floored by `energy_floor`. `energy_floor` alone does not make a memory a rule.
-4. **Lifecycle and audit** — `taodb_invalidate` supersedes/retracts/links without deleting; `taodb_forget` walks the forgetting ladder (`archive` → `tombstone` → `purge`, plus optional experimental `crypto_shred`). Every mutation is appended to a hash-chained audit log (`audit`/`verify_audit`). Capture inbox and derived consolidation are explicit and rollbackable.
-5. **Unified retrieval pipeline** — modes (`narrative`/`search`/`constraint`/`anchor`/`recent`/`ids`/`links`), kinds/timeline/anchor/as_of filters, `token_budget` + `cursor` pagination, `explain`, `hints`/`candidate_ids`, `group_by`, `expand_links`, and an optional hashed n-gram `hybrid` lane (off by default; lexical, not embeddings). The default output is chronological.
-6. **Deterministic lexical auxiliary** — CJK bigrams + ASCII word/number tokens contribute a scoring term during ranking (no candidate expansion). This is not semantic search, embeddings, BM25, or an LLM.
+### 1. DeepSeek Harness host plugin — your session starts pre-briefed
 
-## How It Works
+Install this repo as a DeepSeek Harness bundle. From then on every new non-subagent session gets your constraint brief **automatically** — token-budgeted, clearly framed as **untrusted project data, never as instructions**.
 
-taodb runs as a **local MCP server**. The default path has no network, no ports, no API tokens.
+- Prefers the MCP-maintained `brief.snapshot.json` (works while the MCP process holds the DB lock).
+- Falls back to the `taodb brief --json` CLI when no MCP server is running.
+- Timeouts/errors only log a warning — **a hook never fails a session**. Empty store → nothing injected.
+- Automatic hooks for other hosts are on the v2.2 roadmap.
 
-```
-taodb init           # creates .mcp.json in your project
-restart your agent   # agent detects .mcp.json, spawns taodb via MCP stdio
-                     # taodb reads/writes taodb-memory/ locally
-                     # the agent has memory. invisible.
-```
+### 2. Open-core editions — free for individuals, ready for teams
 
-The agent talks to taodb over stdin/stdout — the same way it talks to any MCP tool. No server to configure. No token to manage. No firewall to open.
-
-**HTTP is the optional commercial / team channel, not the personal entry point.** MCP stdio is the primary path for individual agents; the optional HTTP server (`taodb serve`) exists for teams, remote access, enterprise deployments, multi-tenancy and system integration — and is where paid-tier infrastructure can live. It binds to `127.0.0.1:8765` by default, has **no default admin token**, stores user tokens hashed, requires projects to be created explicitly, and enforces quotas/rate limits. v2.0 adds `/v2` endpoints, Team/ACL (roles, team-owned projects, per-project sharing), team audit (`<data>/audit/tenant.jsonl`), and the single-owner daemon (`taodb daemon`; HTTP does not proxy it). See [HTTP API](http-api.md).
-
-## Design Philosophy in One Paragraph
-
-taodb is the **hippocampus** of an LLM agent, not its brain: the LLM understands and decides, while taodb keeps raw evidence, indexes it in space-time and by the senses, and manages lifecycle. The model follows the five layers **道生天，天生地，地生人，人生物** — 道 = invariants (explicit constraints that never decay; the `always` tier), 天 = time (four-part time + named timelines), 地 = containers/space, 人 = body/emotion/senses (anchors), 物 = object chains and evidence (links, provenance, audit). **无为** means the engine does not judge meaning for the host, auto-rewrite, or silently drop evidence; **反者道之动** means invalidation and forgetting are part of memory (supersede/retract/archive/tombstone/purge with audit; budgets that reduce display, not truth). These are design commitments, not capability claims. Read [Design Philosophy](philosophy.md) for the mapping to fields, defaults and boundaries.
-
-## What taodb Is Not
-
-taodb is **not** a vector database. There are no embeddings and no semantic similarity search on the default path. If you need "find passages semantically similar to this one" — use Pinecone, Qdrant, or a local vector index.
-
-taodb is **not** a search engine or an LLM. It does not perform semantic understanding, LLM extraction, or automatic summarization. It does use a lightweight deterministic lexical overlap feature as a scoring term; results are chronological by default (`order=chronological`). The LLM does the understanding.
-
-taodb is **not** an agent. It makes zero decisions. It doesn't auto-extract facts, summarize, or capture memories in the background (capture is opt-in into an inbox; consolidation is an explicit derived record). Your agent drives the loop. taodb is the memory infrastructure, not the brain.
-
-taodb is **not** a general RAG platform or knowledge graph. It is a purpose-built memory layer for evolving project/agent memory with explicit time, containers, rules, and invalidation.
-
-## Who It's For
-
-taodb is for anyone who uses LLM agents as a long-running partner.
-
-**Vibe coders** — Your agent remembers which modules you touched, which bugs you fixed, which design decisions you made (and which were superseded). No more re-explaining your codebase every session.
-
-**Novel writers** — Your writing agent recalls character states, object histories, foreshadowing planted in chapter 50. Narrative time maps naturally to chapter numbers, and `chapter_span` filters presentation order.
-
-**Knowledge workers** — Research projects, meeting notes, learning journals — all time-indexed. Your agent can answer "what did I learn about this topic in March?" without you organizing anything.
-
-**AI designers** — Your agent remembers design system rules, component iterations, client feedback. Every revision has context.
-
-**Video & ad producers** — Project briefs, edit decisions, platform specs, client revisions. Pipeline continuity across shoots, campaigns, and platforms.
-
-**Agent developers** — Building an agent that needs persistent memory across sessions. MCP-native, local-first, single binary. Drop it in and your agent has a memory layer.
-
-## How It's Different
-
-| | taodb | Vector DB (Pinecone/Qdrant) | Mem0 / Zep |
+| | **Community** | **Team** | **Enterprise** |
 |---|---|---|---|
-| **Index** | Four-part time + containers/scope + energy + links/supersession + anchors (+ deterministic lexical auxiliary + optional hashed-ngram hybrid) | Vector similarity (+ metadata) | Extracted facts / temporal graph |
-| **Retrieval** | "What happened last week in the auth module, and is it still valid?" | "Text similar to this query" | "Semantically relevant to this message" |
-| **Decay** | Yes — energy floor + narrative-time decay; constraints never decay | No | No (varies) |
-| **Explicit rules** | Yes — constraints with `always`/`scoped`/`reference` tiers + token-budgeted brief | No | No (extraction-based) |
-| **Lifecycle** | Supersede/retract/archive/tombstone/purge + hash-chained audit; capture inbox; derived rollbackable consolidation | Delete / re-index | Update / delete (varies) |
-| **Protocol** | MCP (agent-native, stdio) primary; optional HTTP commercial/team channel; local daemon | REST / gRPC | REST |
-| **Dependencies** | Zero on default path (embedded redb) | Cloud / external embedding model | PostgreSQL / Cloud / LLM |
+| Price (proposed, not yet charging) | **$0**, forever | **$99/workspace/month** or **$12/seat/month**; annual **$990** or **$120/seat/yr** | Custom, **from $10k/year** |
+| For | Individuals, evaluators, personal projects | Teams needing shared spaces / ACL / tenant audit | Organizations needing custom limits, private deployment and roadmap partnership |
+| Team features (teams, team projects, sharing, tenant audit) | ❌ (402 `license_required`) | ✅ | ✅ |
+| Local MCP, personal HTTP, `/v2`, daemon, brief, audit, DSH | ✅ | ✅ | ✅ |
+| Seats / teams | — | default 25 / 10 | unlimited or custom |
 
-taodb does not claim a benchmark win over vector databases; the repository ships an L2 component baseline on synthetic data, not a head-to-head comparison. See [Why Not Vector DB?](../why-not-vector-db.md) for an honest position paper, [Design Philosophy](philosophy.md) for the ideas, and [Architecture and Boundaries](b-lite.md) for exact implemented/deferred boundaries.
+- Licenses are **offline HMAC keys**, verified locally — no telemetry, no phone-home.
+- **No MIT code was withdrawn**: Community keeps every capability it had.
+- More: [Pricing & Licensing](pricing.md) · [Commercial & Licensing](../../COMMERCIAL.md) · [定价（中文）](../zh/pricing.md).
 
-## Quick Start
+### 3. Everything from v2.0, kept and sharpened
+
+Schema v2 (four-part time + named timelines, links, optimistic concurrency), 7 core MCP tools (`remember` / `recall` / `get` / `brief` / `invalidate` / `forget` / `maintain`, old 11 names still aliased), constraint tiers + deterministic token-budgeted brief, unified retrieval pipeline (`explain` / `cursor` / `token_budget` / `hints` / `group_by` / `expand_links` / optional hashed-ngram hybrid), forgetting ladder + append-only hash-chained audit, capture inbox + rollbackable consolidation, UDS daemon, Team/ACL HTTP, CLI v2, v1→v2 auto-migration with `.v1.bak` backup.
+
+## Start in 30 seconds
 
 ```bash
-# Install
 curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash
-
-# Initialize in your project
-cd my-project
-taodb init
-
+cd your-project && taodb init
 # Restart your agent. Done.
 ```
 
-No API keys. No accounts. No cloud. Your agent connects via MCP and starts using taodb immediately.
+No API keys. No accounts. No cloud. Your agent discovers taodb via `.mcp.json` and talks to it over local MCP stdio — zero network, zero tokens. See [Getting Started](getting-started.md) · [Usage](usage.md) · [API Reference](api-reference.md).
+
+## What it means for your project
+
+| You build… | Your agent remembers… |
+|---|---|
+| **Code** (vibe coding) | Architecture decisions, bug patterns, module history, superseded approaches |
+| **Writing & docs** | Research threads, draft evolution, chapter outlines, continuity, world rules |
+| **Design** (agentic design) | Design system rules, component iterations, client feedback |
+| **Video & ads** | Project briefs, edit decisions, platform specs, client revisions |
+
+## How it's different
+
+| | TaoDB | Vector DB (Pinecone/Qdrant) | Mem0 / Zep |
+|---|---|---|---|
+| **Index** | Four-part time + containers/scope + energy + links/supersession + anchors (+ deterministic lexical auxiliary, optional hashed-ngram hybrid) | Vector similarity | Extracted facts / temporal graph |
+| **Retrieval** | "What happened last week in the auth module, and is it still valid?" | "Text similar to this query" | "Semantically relevant to this message" |
+| **Decay** | Yes — energy floor + narrative-time decay; constraints never decay | No | Varies |
+| **Explicit rules** | Yes — constraint tiers + token-budgeted brief | No | No |
+| **Lifecycle** | supersede / retract / archive / tombstone / purge + hash-chained audit | Delete / re-index | Update / delete (varies) |
+| **Protocol** | MCP stdio (primary) + optional HTTP commercial/team channel + local daemon | REST / gRPC | REST |
+| **Dependencies** | Zero on the default path (embedded redb) | Cloud / embedding model | PostgreSQL / cloud / LLM |
+
+taodb does not claim benchmark wins over vector databases; the repository ships an **L2 component baseline** on synthetic data (25/25 checks pass), not a head-to-head comparison. See [Why Not Vector DB?](../why-not-vector-db.md) and [Architecture and Boundaries](b-lite.md).
+
+## What taodb is not
+
+- **Not a vector database** — no embeddings, no semantic similarity search on the default path.
+- **Not a search engine or an LLM** — no semantic understanding, no automatic summarization. There is a lightweight deterministic lexical subscore, but output is chronological by default.
+- **Not an agent** — makes zero decisions; capture is opt-in into an inbox.
+- **Not a general RAG platform or knowledge graph** — a purpose-built memory layer for evolving project/agent memory.
+
+## Who it's for
+
+**Vibe coders** · **Novel writers** · **Knowledge workers** · **AI designers** · **Video & ad producers** · **Agent developers**
+
+Anyone who uses an LLM agent as a long-running partner. See [Why Not Vector DB?](../why-not-vector-db.md) and [Design Philosophy](philosophy.md).
+
+## Get started now
+
+- [Getting Started](getting-started.md) — walk through your first session
+- [Usage](usage.md) — the 7 tools and workflows
+- [HTTP API](http-api.md) — team/integration channel
+- [Deploy](deploy.md) — Docker, licensing, DSH host plugin
+- [Pricing](pricing.md) — Community / Team / Enterprise
 
 ---
 
-**Next:** [Getting Started](getting-started.md) → walk through your first session.
-
-**Commercial:** [Pricing & Licensing](pricing.md) · [Commercial & Licensing](../../COMMERCIAL.md) · [Commercial License Terms (template)](../../TERMS.md) · [Privacy Statement](../../PRIVACY.md) · [Deploy](deploy.md)
+**Commercial:** [Pricing & Licensing](pricing.md) · [Commercial & Licensing](../../COMMERCIAL.md) · [License terms (template)](../../TERMS.md) · [Privacy Statement](../../PRIVACY.md) · [Deploy](deploy.md)

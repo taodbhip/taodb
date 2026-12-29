@@ -2,7 +2,7 @@
 
 How to make taodb work effectively with any MCP-compatible LLM agent.
 
-> **Status:** describes **v2.0** (schema 2). The full guides are [docs/en/usage.md](docs/en/usage.md) / [docs/zh/usage.md](docs/zh/usage.md); API details are in [docs/en/api-reference.md](docs/en/api-reference.md) / [docs/zh/api-reference.md](docs/zh/api-reference.md). Design ideas: [docs/en/philosophy.md](docs/en/philosophy.md).
+> **Status:** describes **v2.1** (schema 2). The full guides are [docs/en/usage.md](docs/en/usage.md) / [docs/zh/usage.md](docs/zh/usage.md); API details are in [docs/en/api-reference.md](docs/en/api-reference.md) / [docs/zh/api-reference.md](docs/zh/api-reference.md). Design ideas: [docs/en/philosophy.md](docs/en/philosophy.md).
 
 ## The Core Loop
 

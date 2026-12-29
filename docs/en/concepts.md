@@ -1,6 +1,6 @@
 # Concepts
 
-> **Status:** this page describes **v2.0 (schema 2)**. If you are upgrading from v1.21, read [Migrating to v2.0](migration-v2.md). For shipped-vs-deferred boundaries see [B-lite Architecture and Boundaries](b-lite.md).
+> **Status:** this page describes **v2.1 (schema 2)**. If you are upgrading from v1.21, read [Migrating to v2.0](migration-v2.md). For shipped-vs-deferred boundaries see [B-lite Architecture and Boundaries](b-lite.md).
 
 taodb's memory model is built around explicit structure and lifecycle — not vector similarity. Understanding these concepts helps you design effective memory workflows for your agent.
 

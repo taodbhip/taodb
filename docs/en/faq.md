@@ -1,6 +1,6 @@
 # FAQ
 
-> **Status:** answers describe **v2.0** (schema 2). See [Design Philosophy](philosophy.md), [Architecture and Boundaries](b-lite.md), and [Migrating to v2.0](migration-v2.md).
+> **Status:** answers describe **v2.1** (schema 2). See [Design Philosophy](philosophy.md), [Architecture and Boundaries](b-lite.md), and [Migrating to v2.0](migration-v2.md).
 
 ## General
 

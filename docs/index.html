@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TaoDB — Your Agent's Memory</title>
+<title>TaoDB — Give your AI a hippocampus that never forgets</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   :root { --bg: #fafaf8; --fg: #1a1a18; --muted: #6b6b66; --accent: #2563eb; --border: #e5e3df; --code-bg: #f3f2ef; }
@@ -52,10 +52,12 @@
 <header>
   <h1>TaoDB</h1>
   <p class="tagline">
-    给 LLM agent 持久的记忆。一个二进制文件，零配置。
+    你的 AI，不该每次都从零开始。<br>
+    一个 Rust 二进制、一个本地文件、MCP stdio —— 零配置，零云端，零 API key。
   </p>
   <div class="install-bar"><span>$</span> curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash</div>
   <p class="install-note">然后 <code>cd your-project &amp;&amp; taodb init</code>，重启 agent。完毕。</p>
+  <p class="install-note"><strong>v2.1.0</strong> · DeepSeek Harness 原生 · 开放核心商业版 · Core 永久 MIT 免费</p>
   <nav>
     <a href="en/">English Docs</a>
     <span class="separator">|</span>
@@ -117,6 +119,28 @@
       <code>Agent: "taodb_recall_constraints"</code>
       <code class="muted">→ JWT 架构、AppError 约定、bcrypt 迁移决策</code>
       <code>Agent: "看到了。已经有了上下文——继续。"</code>
+    </div>
+  </div>
+</section>
+
+<section id="whats-new">
+  <h2>✨ v2.1 上线：记忆，在你开口之前就到了</h2>
+  <div class="personas">
+    <div class="persona">
+      <h4>🧠 DSH 宿主插件</h4>
+      <p>DeepSeek Harness 的每个新会话自动拿到约束 brief：token 预算、标注为「不可信项目数据」、空库不注入、超时静默降级。别的宿主继续用 7 个 MCP 工具。</p>
+    </div>
+    <div class="persona">
+      <h4>💼 开放核心 open-core</h4>
+      <p>Community 永久 MIT 免费：本地 MCP、个人 HTTP、<code>/v2</code>、daemon、brief、审计、DSH 全在。Team / Enterprise 才用许可解锁团队空间、共享 / ACL、租户审计。</p>
+    </div>
+    <div class="persona">
+      <h4>📜 Schema v2</h4>
+      <p>四元时间 + 具名 timeline、links、乐观并发、约束分级 + token 预算 brief、统一检索管线、遗忘阶梯 + 哈希链审计、v1→v2 自动迁移（自动备份 .v1.bak）。</p>
+    </div>
+    <div class="persona">
+      <h4>⚡ 7 个核心工具</h4>
+      <p><code>remember</code> · <code>recall</code> · <code>get</code> · <code>brief</code> · <code>invalidate</code> · <code>forget</code> · <code>maintain</code>。旧 11 个名字照样能调用；所有参数有校验，返回带 <code>warnings</code> 而不是静默忽略。</p>
     </div>
   </div>
 </section>
@@ -185,6 +209,19 @@
   <p>v2.0 已提供 <code>/v2</code> 端点与 Team/ACL（团队角色、团队所属项目、按项目分享、租户审计 <code>&lt;data&gt;/audit/tenant.jsonl</code>）以及单所有者 daemon（<code>taodb daemon</code>，HTTP 不代理它）。HTTP 行为与安全边界见 <a href="zh/http-api">HTTP API</a> / <a href="en/http-api">English</a>；备份与迁移见 <a href="zh/migration-v2">迁移到 v2.0</a>。</p>
 </section>
 
+<section id="pricing">
+  <h2>定价：个人永久免费，团队按需升级</h2>
+  <table class="comparison">
+    <tr><th></th><th>Community</th><th>Team</th><th>Enterprise</th></tr>
+    <tr><td>价格（建议价，尚未收费）</td><td><strong>$0</strong>，永久 MIT</td><td><strong>$99/workspace/月</strong> 或 <strong>$12/seat/月</strong></td><td><strong>$10k/年起</strong>，定制</td></tr>
+    <tr><td>适合谁</td><td>个人、创作者、评估者</td><td>需要共享空间、ACL、租户审计的团队</td><td>自定义额度、私有部署、路线图合作</td></tr>
+    <tr><td>Team 功能</td><td>—（HTTP 402）</td><td>✅</td><td>✅</td></tr>
+    <tr><td>本地 MCP、个人 HTTP、<code>/v2</code>、daemon、brief、审计、DSH</td><td>✅</td><td>✅</td><td>✅</td></tr>
+  </table>
+  <p><strong>Community 不是试用版。</strong>个人 agent 记忆需要的全部能力永久 MIT 免费；Team 功能是增量，不是减法。许可为离线 HMAC key，本地校验，无遥测。</p>
+  <p><a href="zh/pricing">完整定价与许可（中文）</a> · <a href="en/pricing">Pricing &amp; Licensing (English)</a> · <a href="https://github.com/taodbhip/taodb/blob/main/COMMERCIAL.md">COMMERCIAL.md</a></p>
+</section>
+
 <section id="get-started">
   <h2>开始使用</h2>
   <div class="install-bar"><span>$</span> curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash</div>
@@ -198,8 +235,8 @@
 </section>
 
 <footer>
-  TaoDB is <a href="https://github.com/taodbhip/taodb/blob/main/LICENSE">MIT licensed</a>.
-  Built with Rust, redb, axum, rmcp. Zero external API dependencies.
+  <strong>taodb v2.1.0</strong> — Core is <a href="https://github.com/taodbhip/taodb/blob/main/LICENSE">MIT licensed</a>, free forever. Team / Enterprise editions: <a href="https://github.com/taodbhip/taodb/blob/main/COMMERCIAL.md">Commercial &amp; Licensing</a>.<br>
+  Built with Rust, redb, axum, rmcp. Zero external API dependencies by default. Local-first, evidence-first.
 </footer>
 
 </body>

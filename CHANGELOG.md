@@ -43,6 +43,12 @@ All notable changes to taodb will be documented in this file.
 - 既有边界保持不变：crypto experimental（非第三方审计，不保证物理擦除）；审计链不防全量重写（需外部锚点）；hybrid 为哈希 n-gram 词法；HTTP 不代理 daemon；`maintain(stats)` O(n)；benchmark 仅 L2 合成，未覆盖 v2 brief/pipeline/hybrid/daemon/HTTP 延迟；DSH 真实会话 UI 未断言。
 
 
+### Documentation (product-facing rewrite)
+
+- **README / docs 首页 / 落地页 / 定价页 / DSH 集成导语改写为产品叙事**：开头给出钩子与价值主张（"Your agent forgets everything between sessions. taodb doesn't let it." / 中文"你的 AI，不该每次都从零开始"），新增 **What's New in v2.1**（DSH 宿主插件、open-core 版本表、v2.0 地基）、**Pricing at a Glance**、**Why teams choose taodb**、**选哪一版？一眼看懂**；文档首页与 `docs/index.html` 同步补上 v2.1 与定价区块。
+- **README 占位符修复**：`@@SUITES@@` / `@@TESTS@@` → **46 test targets / 514 passed**（实测 `cargo test --all-features --locked`）。
+- **一致性**：各文档页状态横幅由 v2.0 改为 v2.1（concepts / usage / faq / getting-started / USAGE / SECURITY / why-not-vector-db），`taodb --version` 示例改为 `taodb 2.1.0`。
+
 ## [2.0.0] - 2026-12-28
 
 **主题：v2.0 —— schema v2 / JSON envelope、7 工具收敛、约束分级与预算 brief、统一检索管线、遗忘阶梯 + 审计、capture inbox / 可回滚 consolidation、daemon UDS、Team/ACL 与 `/v2` HTTP、CLI v2、迁移与基准目录。默认路径仍是本地优先、零 LLM/embedding/网络；`hybrid` 可选且默认关闭（哈希 n-gram，非语义）。**

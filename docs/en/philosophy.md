@@ -1,5 +1,7 @@
 # Design Philosophy — Hippocampus, Space-Time, and the Five Layers
 
+> **We're not building a better search engine. We're giving your agent the anatomy of memory.**
+
 > **Status:** **v2.0 + v2.1** are implemented and released as tag **v2.1.0**. This page maps the design philosophy to the shipped mechanisms; anything marked *deferred (v2.2+)* is not implemented. Mechanism names and defaults follow the released code and [API Reference](api-reference.md).
 >
 > This page explains the design philosophy behind taodb and maps each idea to concrete mechanisms. It is not marketing: the metaphors are useful only where they predict a specific default, field or tool. See [Concepts](concepts.md), [Architecture and Boundaries](b-lite.md), and [Why Not Vector DB?](../why-not-vector-db.md).

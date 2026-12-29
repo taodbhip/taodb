@@ -4,6 +4,13 @@
 
 **中文摘要：** taodb 采用 open-core：**Core 永久 MIT**（本地 MCP、个人 HTTP、`/v2`、daemon、brief、审计、capture/consolidation 等全部保留），**Commercial Edition 只包含 Team/Enterprise 的团队功能与许可校验**（`src/team.rs`、`src/license.rs` 及 `src/api/mod.rs`、`src/tenant/mod.rs` 中 team/share/license 路径）。v2.1.0 新增：DSH 宿主插件（会话启动自动注入约束 brief，作为不可信数据）与离线商业许可（`taodb license ...`、`GET /v1/license`、402 门控）。建议价：Community 免费；Team **$99/workspace/月** 或 **$12/seat/月**（年付 $990/年 或 $120/seat/年，约省 2 个月）；Enterprise **$10k+/年** 定制；OEM/嵌入 $10k+/年另议。**尚未开始收费**，价格待验证、以合同为准。企业当前可买的是**商业许可 + 私有化部署协助 + 支持/路线图协商（合同待定义）**；SSO/OIDC/SCIM、托管云同步、OpenAPI/SDK/OEM 成品、SOC 2/ISO、DPA、SLA 等**尚未实现/未提供**，只写进 Roadmap。许可为离线 HMAC 校验，**不是强 DRM**。详见 [定价（中文）](docs/zh/pricing.md)。
 
+## Why teams choose taodb
+
+- **Shared memory, not shared guesswork.** One taodb deployment, team-owned projects, per-project sharing with reader / editor / admin / owner roles — every teammate's agent works from the same evidence.
+- **Audit without a separate stack.** Team and sharing changes land in `<data>/audit/tenant.jsonl`; every memory mutation sits in the hash-chained audit log. No extra logging system to run.
+- **Deploy anywhere, own your data.** A binary or Docker. Offline license keys: no phone-home, no telemetry, no vendor lock-in. If you stop paying, the Core keeps working and your data stays on disk.
+- **What the license never gates:** MCP tools, your own projects, `/v2`, the daemon, brief, audit, export/import, migrations. Community is MIT and free forever.
+
 ## What taodb Is
 
 taodb is local-first, evidence-first memory infrastructure for LLM agents. The default path is one Rust binary, one local redb database, MCP stdio (7 core tools), no API keys, no LLM calls, no embeddings, no network. An optional HTTP server adds a team channel: users, projects, teams, roles, sharing, tenant audit, quotas and rate limits. v2.1.0 adds two things on top of v2.0:

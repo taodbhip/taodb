@@ -1,5 +1,15 @@
 # taodb DSH 集成（bundle 2.1.0：MCP 7 工具 + Host 自动约束 brief）
 
+> **一句话：装上 taodb，你的 DeepSeek Harness 会话一开场就带着项目的约束 brief。**
+> 7 个核心记忆工具随会话可用；每个新建的非 subagent 会话会自动收到一份有 token 预算的约束 brief —— 明确标注为**不可信项目数据**（不是指令）。
+
+**为什么值得装：**
+
+- **规则比你先到。** 会话创建那一刻，`always` / `scoped` 约束已经以 brief 的形式注入——不用你每次提醒 agent"记得不要跨 await 持锁"。
+- **本地、零网络、零 API key。** brief 由本地 taodb 生成；没有外部调用、没有遥测。
+- **永远不会让会话失败。** 快照缺失回退 `taodb brief` CLI；超时 / 报错只记一条 warning，静默降级；空库不注入。
+- **一处安装，双份收益。** 仓库根即 bundle：一次 `plugin add` 同时装上 MCP 工具和宿主 brief 插件。
+
 本目录是 taodb 面向 DeepSeek Harness（DSH）的 **bundle 资产目录**。根包 `taodb-dsh-mcp` 2.1.0 通过 `dsh.bundle.patch` 插入两条组合行：
 
 1. **`mcp-taodb`（既有 MCP stdio 行，保持不变）**：以 `@deepseek-ai/dsh-mcp-client` 启动本机 `taodb mcp`，注册 7 个核心记忆工具（旧 11 个工具名保留为别名）为 `mcp__taodb__*`。

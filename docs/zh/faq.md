@@ -1,6 +1,6 @@
 # 常见问题
 
-> **状态：** 以下回答描述 **v2.0**（schema 2）。见 [设计哲学](philosophy.md)、[架构与边界](b-lite.md)、[迁移到 v2.0](migration-v2.md)。
+> **状态：** 以下回答描述 **v2.1**（schema 2）。见 [设计哲学](philosophy.md)、[架构与边界](b-lite.md)、[迁移到 v2.0](migration-v2.md)。
 
 ## 基本概念
 
