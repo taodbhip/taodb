@@ -296,7 +296,7 @@ DSH 插件不绑定 npm：官方支持的安装来源有三类 —— npm 包、
 | GitHub 仓库（主通道） | 已就绪 | topics：`dsh-plugin`、`deepseek-harness`、`dsh`；`dsh plugin --profile <name> add github:taodbhip/taodb` |
 | [dsh.so](https://www.dsh.so) | 已提交（待审队列） | 通过其无账号提交通道 `POST /api/submit`，返回 `ok:true`（id `d9016ba2cf30219441483078f74ce594`）；该站重新抓取源码并扫描后入库 |
 | [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin)（[dsh-market](https://github.com/dsh-market/dsh-market) 的目录来源） | PR 已提交 | PR 新增 `data/plugins/taodbhip__taodb.yml`（`category: memory`）；合并后两个站点自动收录 |
-| [DSH Plugin Hub](https://dshpluginhub.ai) | 等待自动发现 | GitHub source-only 收录（按 topic，每小时一轮），无需账号；npm 发布后自动升级为完整条目 |
+| [DSH Plugin Hub](https://dshpluginhub.ai) | **已收录（source-only）** | 详情页 [dshpluginhub.ai/zh/plugins/taodb-dsh-mcp](https://dshpluginhub.ai/zh/plugins/taodb-dsh-mcp)（2026-12-29 11:19 UTC 上线；页面安装命令锁定 commit）。GitHub topic 自动发现，无需账号；npm 发布后自动升级为完整条目 |
 | 1024store（dshplugin.store） | 等待自动发现 | 从 `dsh-plugin` topic 同步（每日） |
 | npm（`taodb-dsh-mcp`） | 清单就绪，未发布 | 可选，只为了 `dsh plugin add taodb-dsh-mcp` 的安装便利；需要 npm 账号凭据 |
 

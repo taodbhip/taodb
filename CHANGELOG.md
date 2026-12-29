@@ -53,7 +53,7 @@ All notable changes to taodb will be documented in this file.
 
 - **`package.json` 发布就绪**：移除 `private: true`（加 `publishConfig.access: "public"`），补 `repository` / `homepage` / `bugs` / `author` / `keywords`（`dsh-plugin`、`deepseek-harness`、`dsh`、`cordis-plugin`）与 `dsh.hub` 元数据（displayName/summary/description/categories/keywords/iconUrl/screenshots/compatibility/entryIds/channel）；`engines.node >=20.18`。`npx @dsh-plugin-hub/cli validate .` → 0 error / 0 warning；`npm pack --dry-run` → 15 files / 53.7 kB。
 - **GitHub 分发通道（无需账号）**：仓库 topics 增加 `dsh-plugin`、`deepseek-harness`、`dsh`；`dsh plugin --profile <name> add github:taodbhip/taodb` 即可安装——DSH 插件分发不依赖 npm。
-- **目录收录**：dsh.so 提交（`POST /api/submit` → `ok:true`，待审队列）；awesome-dsh-plugin PR #27920（`data/plugins/taodbhip__taodb.yml`，合并后 dsh-market 收录）；DSH Plugin Hub / 1024store 等按 `dsh-plugin` topic 自动发现，待其同步轮次。
+- **目录收录**：**DSH Plugin Hub 已收录**（`https://dshpluginhub.ai/zh/plugins/taodb-dsh-mcp`，2026-12-29 11:19 UTC，GitHub source-only，安装命令锁定 commit `f09a745`）；dsh.so 提交（`POST /api/submit` → `ok:true`，待审队列）；awesome-dsh-plugin PR #27920（CI 通过，待维护者合并 → dsh-market 收录）；dsh-plugin.org 收录申请 issue #1348（已按该站要求在 README 加入授权语句，待下一次扫描）；1024store 等按 `dsh-plugin` topic 自动发现。
 - **npm**：未发布（需要 npm 账号凭据）；发布后 `dsh plugin add taodb-dsh-mcp` 可作为便捷安装方式，DSH Plugin Hub 的 source-only 条目自动升级为完整条目。
 - 文档：`integrations/dsh/docs/INSTALL.md` 路径 A 现状更新 + 新增「分发与收录」；README Release status 补 GitHub 安装命令。
 
