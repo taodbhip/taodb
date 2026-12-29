@@ -2,6 +2,8 @@
 
 > **一句话：装上 taodb，你的 DeepSeek Harness 会话一开场就带着项目的约束 brief。**
 > 7 个核心记忆工具随会话可用；每个新建的非 subagent 会话会自动收到一份有 token 预算的约束 brief —— 明确标注为**不可信项目数据**（不是指令）。
+>
+> **Plugin directory listing:** This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 
 **为什么值得装：**
 
