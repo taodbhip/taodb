@@ -29,9 +29,9 @@ All notable changes to taodb will be documented in this file.
 
 ### Verification
 
-- `cargo test --all-features --locked --no-fail-fast`：**43 个测试目标、489 passed / 0 failed**。
+- `cargo test --all-features --locked --no-fail-fast`：**46 个测试目标、514 passed / 0 failed**（2026-12-29 复核）。
 - `cargo clippy --all-features --all-targets --locked -- -D warnings` 与 `cargo fmt --all -- --check`：通过（0 warning）。
-- L2 基准（release，v2.1.0）：**25/25 自动检查通过**（[benchmarks/baseline-2026-12-28.md](../benchmarks/baseline-2026-12-28.md)）。
+- L2 基准（release，v2.1.0）：**25/25 自动检查通过**（[benchmarks/baseline-2026-12-28.md](benchmarks/baseline-2026-12-28.md)）。
 - 真实进程 E2E（本地证据，不随仓库发布）：MCP stdio 2.1.0（7 工具/Resources/Prompts/别名/错误）；HTTP `/v2` + Team/ACL + 许可门控（旧 240 断言 + 许可断言）；许可 E2E（community 402 / team 通过 / seats·teams 超限 402 / 过期回退 / 个人端点免费）；DSH host 16/16 + 隔离 profile dump-config + web 启动日志；DSH Git URL 安装（隔离 profile：`github:taodbhip/taodb` → `--dump-config` 两行 + `[taodb-hook] ready` + `[mcp] taodb v2 ready`；因发布机直连 github.com 不稳，git 拉取用同 commit 本地镜像完成）；CLI v2 / daemon UDS；`install.sh` 回退路径（无预编译资产 → `cargo install --git … --tag v2.1.0 --locked` → 安装出 `taodb 2.1.0`，同样经本地镜像拉取 tag）。
 - 已知未验证/边界：DSH 真实 UI 页面与会话内模型调用未在 live profile 断言（以 host 单测 16/16 + 真实 MCP 持锁快照 + 隔离 profile 真实 headless 会话「模型回显注入的约束」+ web 启动日志为证据）；发布时本机直连 github.com 不可达，Git URL 安装与 `install.sh` 的公网传输改用同 commit 本地镜像验证（`dsh plugin add` → `github:taodbhip/taodb`；`cargo install --git --tag v2.1.0`），纯公网链路未在本机复现；`web_boot.py` driver 40s timeout 为已知现象（以日志为准）。
 
