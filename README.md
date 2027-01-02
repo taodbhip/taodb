@@ -25,7 +25,7 @@ taodb is the memory layer for LLM agents — local-first, evidence-first, determ
 >
 > [What's new in v2.1](#whats-new-in-v21) · [Pricing](docs/en/pricing.md) · [Commercial & Licensing](COMMERCIAL.md) · [中文摘要](#中文摘要)
 
-> **Release status (2026-12-28):** v2.1.0 is released on GitHub (`main` + tag `v2.1.0`; 46 test targets / 514 tests, clippy/fmt clean, real MCP/HTTP/CLI/daemon/DSH E2E). crates.io and npm are **not** published yet; install the binary from source and the DSH bundle directly from this Git repository (`dsh plugin --profile desktop add github:taodbhip/taodb` — the repo carries the `dsh-plugin` topic for DSH plugin directories) or a local checkout.
+> **Release status (2027-01-02):** v2.1.0 is released on GitHub (`main` + tag `v2.1.0`; 46 test targets / 514 tests, clippy/fmt clean, real MCP/HTTP/CLI/daemon/DSH E2E). Prebuilt binaries for macOS (arm64 / x86_64) and Linux (x86_64) plus `checksums.txt` are attached to the [v2.1.0 release](https://github.com/taodbhip/taodb/releases/tag/v2.1.0); `install.sh` downloads the matching asset and falls back to a cargo build only when no asset exists. The DSH bundle is listed on [DSH Plugin Hub](https://dshpluginhub.ai/zh/plugins/taodb-dsh-mcp) or installable directly from this Git repository (`dsh plugin --profile desktop add github:taodbhip/taodb` — the repo carries the `dsh-plugin` topic for DSH plugin directories) or a local checkout. crates.io and npm are **not** published yet.
 
 ## What You Build, What Your Agent Remembers
 
@@ -123,6 +123,18 @@ First session: the agent sees an empty store and asks whether to import project 
 Works with Claude Code, Cursor, Windsurf, Hermes, OpenCode, **DeepSeek Harness (DSH)** — any MCP agent.
 
 ### DeepSeek Harness (DSH)
+
+**You shouldn't have to re-explain your project's rules every morning.** Add this repo as a DSH bundle once: every new session then opens with your `always` / `scoped` constraints already in context — injected as untrusted project data, never as instructions.
+
+**30-second setup** — install the binary, add this bundle, open a new session:
+
+```bash
+# 1. install the taodb 2.1.0 binary (prebuilt release asset; falls back to cargo)
+curl -fsSL https://raw.githubusercontent.com/taodbhip/taodb/main/install.sh | bash
+# 2. add this repository as a DSH bundle (or: DSH → Plugins → Add plugin → the repo URL)
+npx -y @deepseek-ai/dsh plugin --profile web add github:taodbhip/taodb
+# 3. open a new session — your constraint brief is injected automatically
+```
 
 This repository is a **DSH bundle** (`taodb-dsh-mcp` 2.1.0): root `package.json` + locale + `integrations/dsh/cordis.patch.yml` + a **host brief hook** (`integrations/dsh/host/index.js`). Install it once, then open a new session:
 

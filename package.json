@@ -1,7 +1,7 @@
 {
   "name": "taodb-dsh-mcp",
   "version": "2.1.0",
-  "description": "Connects the local taodb memory engine to DeepSeek Harness over MCP stdio (7 core tools, legacy names aliased) and injects a token-budgeted constraint brief as untrusted context when a non-subagent agent is created (host brief hook). Requires the local taodb binary.",
+  "description": "Give your DeepSeek Harness agent a persistent memory across sessions: every new chat opens with your project's rules and past decisions injected as untrusted context. One local binary, MCP stdio, no API keys, no cloud. Requires the taodb binary on PATH.",
   "license": "MIT",
   "author": "taodbhip",
   "homepage": "https://github.com/taodbhip/taodb",
